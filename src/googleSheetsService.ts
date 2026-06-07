@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
-import { PurchaseItem, SupplierItem, MerchantItem, SaleItem, FactorySaleItem, FactoryTransactionItem } from './types';
+import { PurchaseItem, SupplierItem, MerchantItem, SaleItem, FactorySaleItem, FactoryTransactionItem, AssayInspectionItem } from './types';
 
 // Initialize Firebase App for Google Authentication (reusing workspace configuration)
 const app = initializeApp(firebaseConfig);
@@ -148,6 +148,7 @@ export const createSpreadsheet = async (token: string): Promise<string> => {
         title: 'دفتر مشتريات الذهب واليومية الذكية'
       },
       sheets: [
+        { properties: { title: 'عمليات الفحص', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'سجل العمليات', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'سجل الموردين', gridProperties: { frozenRowCount: 1 } } },
         { properties: { title: 'سجل التجار', gridProperties: { frozenRowCount: 1 } } }
@@ -171,7 +172,7 @@ export const createSpreadsheet = async (token: string): Promise<string> => {
  * Clear data ranges for rewrite
  */
 export const clearRanges = async (token: string, spreadsheetId: string) => {
-  const ranges = ['سجل العمليات!A1:Z1000', 'سجل الموردين!A1:Z1000', 'سجل التجار!A1:Z1000'];
+  const ranges = ['عمليات الفحص!A1:Z1000', 'سجل العمليات!A1:Z1000', 'سجل الموردين!A1:Z1000', 'سجل التجار!A1:Z1000'];
   for (const range of ranges) {
     try {
       await fetch(`https://www.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}:clear`, {
@@ -203,8 +204,37 @@ export const pushAllClientsToGoogleSheets = async (
   merchants: MerchantItem[],
   sales: SaleItem[],
   factorySales: FactorySaleItem[],
-  factoryTransactions: FactoryTransactionItem[]
+  factoryTransactions: FactoryTransactionItem[],
+  assayInspections: AssayInspectionItem[] = []
 ) => {
+  // 0. Prepare Assay Inspections sheet values
+  const assayInspectionsValues = [
+    [
+      'المعرف',
+      'التاريخ',
+      'اسم العميل',
+      'الوزن (جرام)',
+      'العيار',
+      'سعر الجرام (ج.م)',
+      'قيمة الإجمالي (ج.م)',
+      'قيمة التحليل (ج.م)',
+      'رقم السبيكة',
+      'نوع التحليل'
+    ],
+    ...assayInspections.map(ai => [
+      ai.id,
+      ai.date,
+      ai.clientName,
+      ai.weight,
+      ai.carat,
+      ai.pricePerGram,
+      ai.totalPrice,
+      ai.assayFee,
+      ai.ingotNumber,
+      ai.assayType
+    ])
+  ];
+
   // 1. Prepare Core Purchases sheet values
   const purchasesValues = [
     [
@@ -350,8 +380,9 @@ export const pushAllClientsToGoogleSheets = async (
   ].filter(Boolean)));
   const uniqueClients = Array.from(new Set(purchases.map(p => p.clientName.trim()).filter(Boolean)));
 
-  // The 6 main dashboard sheets
+  // The 7 main dashboard sheets
   const baseTabs = [
+    'عمليات الفحص',
     'سجل العمليات',
     'سجل الموردين',
     'سجل التجار',
@@ -579,6 +610,7 @@ export const pushAllClientsToGoogleSheets = async (
 
   // 4. Assemble values content
   const batchData: Array<{ range: string; values: any[][] }> = [
+    { range: 'عمليات الفحص!A1', values: assayInspectionsValues },
     { range: 'سجل العمليات!A1', values: purchasesValues },
     { range: 'سجل الموردين!A1', values: suppliersValues },
     { range: 'سجل التجار!A1', values: merchantsValues },
@@ -633,7 +665,8 @@ export const pushToGoogleSheets = async (
     merchants,
     [], // empty sales
     [], // empty factory sales
-    []  // empty factory transactions
+    [], // empty factory transactions
+    []  // empty assayInspections
   );
 };
 
@@ -650,6 +683,7 @@ export const pullFromGoogleSheets = async (
   sales: SaleItem[];
   factorySales: FactorySaleItem[];
   factoryTransactions: FactoryTransactionItem[];
+  assayInspections: AssayInspectionItem[];
 }> => {
   // First, fetch sheet metadata to know which worksheets are present
   const metaRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`, {
@@ -685,6 +719,7 @@ export const pullFromGoogleSheets = async (
   }
 
   const rangesToFetch: string[] = [];
+  if (existingTitles.includes('عمليات الفحص')) rangesToFetch.push('عمليات الفحص!A1:Z2000');
   if (existingTitles.includes(purchasesTitle)) rangesToFetch.push(`${purchasesTitle}!A1:Z2000`);
   if (existingTitles.includes(suppliersTitle)) rangesToFetch.push(`${suppliersTitle}!A1:Z2000`);
   if (existingTitles.includes(merchantsTitle)) rangesToFetch.push(`${merchantsTitle}!A1:Z2000`);
@@ -712,12 +747,35 @@ export const pullFromGoogleSheets = async (
     return matched ? (matched.values || []) : [];
   };
 
+  const assayInspectionsVal = getValuesForRange('عمليات الفحص');
   const purchasesVal = getValuesForRange(purchasesTitle);
   const suppliersVal = getValuesForRange(suppliersTitle);
   const merchantsVal = getValuesForRange(merchantsTitle);
   const salesVal = getValuesForRange('سجل المبيعات');
   const factorySalesVal = getValuesForRange('مبيعات المصانع');
   const factoryTransactionsVal = getValuesForRange('حركات خزائن المصانع');
+
+  // Parse assayInspections
+  const parsedAssayInspections: AssayInspectionItem[] = [];
+  if (assayInspectionsVal.length > 1) {
+    const rows = assayInspectionsVal.slice(1);
+    rows.forEach((row: any) => {
+      if (row[1] || row[2]) {
+        parsedAssayInspections.push({
+          id: row[0] || String(Date.now() + Math.random()),
+          date: row[1] || new Date().toISOString().split('T')[0],
+          clientName: row[2] || '',
+          weight: parseFloat(row[3]) || 0,
+          carat: row[4] || '21',
+          pricePerGram: parseFloat(row[5]) || 0,
+          totalPrice: parseFloat(row[6]) || 0,
+          assayFee: parseFloat(row[7]) || 0,
+          ingotNumber: row[8] || '',
+          assayType: row[9] === 'XRF' ? 'XRF' : 'بلدي'
+        });
+      }
+    });
+  }
 
   // Parse purchases
   const parsedPurchases: PurchaseItem[] = [];
@@ -854,7 +912,8 @@ export const pullFromGoogleSheets = async (
     merchants: parsedMerchants,
     sales: parsedSales,
     factorySales: parsedFactorySales,
-    factoryTransactions: parsedFactoryTransactions
+    factoryTransactions: parsedFactoryTransactions,
+    assayInspections: parsedAssayInspections
   };
 };
 

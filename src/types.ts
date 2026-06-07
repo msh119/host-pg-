@@ -73,3 +73,17 @@ export interface FactoryTransactionItem {
   amountGoldFine: number;// وزن الذهب الصافي المستلم (جرام)
   notes?: string;        // ملاحظات
 }
+
+export interface AssayInspectionItem {
+  id: string;
+  date: string;         // التاريخ
+  clientName: string;   // اسم العميل
+  weight: number;       // الوزن
+  carat: string;        // العيار (مثال: 18، 21، 24)
+  pricePerGram: number; // سعر الجرام
+  totalPrice: number;   // الاجمالي (الوزن * سعر الجرام)
+  assayFee: number;     // قيمة التحليل
+  ingotNumber: string;  // رقم السبيكة
+  assayType: 'بلدي' | 'XRF'; // نوع التحليل
+}
+

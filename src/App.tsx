@@ -34,7 +34,7 @@ import {
   Settings
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { PurchaseItem, SupplierItem, MerchantItem, SaleItem, FactorySaleItem, FactoryTransactionItem } from './types';
+import { PurchaseItem, SupplierItem, MerchantItem, SaleItem, FactorySaleItem, FactoryTransactionItem, AssayInspectionItem } from './types';
 import { User } from 'firebase/auth';
 import {
   initAuth,
@@ -49,6 +49,33 @@ import {
   pullFromGoogleSheets,
   fetchSpreadsheetWorksheets
 } from './googleSheetsService';
+
+const initialAssayInspections: AssayInspectionItem[] = [
+  {
+    id: 'ai-1',
+    date: '2026-06-05',
+    clientName: 'خالد عبد الرحمن السيوطي',
+    weight: 45.80,
+    carat: '21',
+    pricePerGram: 3150,
+    totalPrice: 144270,
+    assayFee: 200,
+    ingotNumber: 'ING-99482',
+    assayType: 'XRF'
+  },
+  {
+    id: 'ai-2',
+    date: '2026-06-06',
+    clientName: 'معمل الصاغة الحديث',
+    weight: 12.50,
+    carat: '24',
+    pricePerGram: 3600,
+    totalPrice: 45000,
+    assayFee: 150,
+    ingotNumber: 'ING-44810',
+    assayType: 'بلدي'
+  }
+];
 
 // Initial data to make the experience immediately rich
 const initialPurchases: PurchaseItem[] = [
@@ -151,6 +178,11 @@ const initialSales: SaleItem[] = [
 
 export default function App() {
   // State from LocalStorage or defaults
+  const [assayInspections, setAssayInspections] = useState<AssayInspectionItem[]>(() => {
+    const saved = localStorage.getItem('gold_assay_inspections');
+    return saved !== null ? JSON.parse(saved) : initialAssayInspections;
+  });
+
   const [purchases, setPurchases] = useState<PurchaseItem[]>(() => {
     const saved = localStorage.getItem('gold_purchases');
     return saved !== null ? JSON.parse(saved) : initialPurchases;
@@ -394,6 +426,10 @@ export default function App() {
 
   // Save automatically when changes occur
   useEffect(() => {
+    localStorage.setItem('gold_assay_inspections', JSON.stringify(assayInspections));
+  }, [assayInspections]);
+
+  useEffect(() => {
     localStorage.setItem('gold_purchases', JSON.stringify(purchases));
   }, [purchases]);
 
@@ -563,7 +599,8 @@ export default function App() {
           merchants,
           sales,
           factorySales,
-          factoryTransactions
+          factoryTransactions,
+          assayInspections
         );
         setAutoSyncStatus('success');
         loadWorksheetsGids(spreadsheetId);
@@ -577,7 +614,7 @@ export default function App() {
     }, 2000); // 2-second debounce timer to bundle quick changes together
 
     return () => clearTimeout(timer);
-  }, [googleToken, spreadsheetId, purchases, suppliers, merchants, sales, factorySales, factoryTransactions]);
+  }, [googleToken, spreadsheetId, purchases, suppliers, merchants, sales, factorySales, factoryTransactions, assayInspections]);
 
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
@@ -679,7 +716,8 @@ export default function App() {
             merchants,
             sales,
             factorySales,
-            factoryTransactions
+            factoryTransactions,
+            assayInspections
           );
           showNotification('تم تصدير وتحديث كافة البيانات والحسابات الفردية للشركاء في Google Sheets بنجاح فائق!', 'success');
           await loadWorksheetsGids(spreadsheetId);
@@ -718,6 +756,7 @@ export default function App() {
           if (imported.sales) setSales(imported.sales);
           if (imported.factorySales) setFactorySales(imported.factorySales);
           if (imported.factoryTransactions) setFactoryTransactions(imported.factoryTransactions);
+          if (imported.assayInspections) setAssayInspections(imported.assayInspections);
           showNotification('تم استيراد ومزامنة كافة الجداول وقواعد البيانات مع Google Sheets بنجاح!', 'success');
           await loadWorksheetsGids(spreadsheetId);
         } catch (err: any) {
@@ -732,8 +771,8 @@ export default function App() {
     );
   };
 
-  // Tab state 'purchases' | 'suppliers' | 'merchants' | 'factories' | 'sync'
-  const [activeTab, setActiveTab] = useState<'purchases' | 'suppliers' | 'merchants' | 'factories' | 'sync'>('purchases');
+  // Tab state 'assay_inspections' | 'purchases' | 'suppliers' | 'merchants' | 'factories' | 'sync'
+  const [activeTab, setActiveTab] = useState<'assay_inspections' | 'purchases' | 'suppliers' | 'merchants' | 'factories' | 'sync'>('assay_inspections');
 
   // Suppliers sub-tab to navigate between deposits ledger and supplier-specific accounts
   const [supplierSubTab, setSupplierSubTab] = useState<'all' | 'ledger'>('all');
@@ -765,6 +804,18 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Form states
+  const [assayInspectionForm, setAssayInspectionForm] = useState({
+    date: new Date().toISOString().split('T')[0],
+    clientName: '',
+    weight: '',
+    carat: '21',
+    pricePerGram: '',
+    totalPrice: '',
+    assayFee: '',
+    ingotNumber: '',
+    assayType: 'XRF' as 'بلدي' | 'XRF'
+  });
+
   const [purchaseForm, setPurchaseForm] = useState({
     date: new Date().toISOString().split('T')[0],
     clientName: '',
@@ -968,6 +1019,44 @@ export default function App() {
     });
   };
 
+  const resetAssayInspectionForm = () => {
+    setAssayInspectionForm({
+      date: new Date().toISOString().split('T')[0],
+      clientName: '',
+      weight: '',
+      carat: '21',
+      pricePerGram: '',
+      totalPrice: '',
+      assayFee: '',
+      ingotNumber: '',
+      assayType: 'XRF'
+    });
+    setEditingId(null);
+  };
+
+  const updateAssayInspectionCalculations = (updatedFields: Partial<typeof assayInspectionForm>) => {
+    setAssayInspectionForm(prev => {
+      const merged = { ...prev, ...updatedFields };
+      
+      const weightNum = parseFloat(merged.weight) || 0;
+      const priceNum = parseFloat(merged.pricePerGram) || 0;
+
+      // Auto-calculate total price ONLY if we are NOT manually setting the totalPrice.
+      let calculatedTotal = merged.totalPrice;
+      if (updatedFields.totalPrice === undefined) {
+        if (updatedFields.weight !== undefined || updatedFields.pricePerGram !== undefined || merged.totalPrice === '') {
+          const calculated = weightNum * priceNum;
+          calculatedTotal = calculated > 0 ? String(Number(calculated.toFixed(2))) : '';
+        }
+      }
+
+      return {
+        ...merged,
+        totalPrice: calculatedTotal
+      };
+    });
+  };
+
   // RESET forms
   const resetPurchaseForm = () => {
     setPurchaseForm({
@@ -1007,6 +1096,71 @@ export default function App() {
       weight: ''
     });
     setEditingId(null);
+  };
+
+  // ADD or UPDATE Assay Inspections
+  const handleAssayInspectionSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const { date, clientName, weight, carat, pricePerGram, totalPrice, assayFee, ingotNumber, assayType } = assayInspectionForm;
+
+    if (!clientName.trim() || !weight || !pricePerGram) {
+      showNotification('يرجى ملء البيانات الأساسية: اسم العميل، والوزن، وسعر الجرام', 'error');
+      return;
+    }
+
+    const calculatedTotalPrice = parseFloat(weight) * parseFloat(pricePerGram);
+
+    const itemData: AssayInspectionItem = {
+      id: editingId || `assay_${Date.now()}`,
+      date,
+      clientName: clientName.trim(),
+      weight: parseFloat(weight) || 0,
+      carat,
+      pricePerGram: parseFloat(pricePerGram) || 0,
+      totalPrice: isNaN(parseFloat(totalPrice)) ? (calculatedTotalPrice || 0) : parseFloat(totalPrice),
+      assayFee: parseFloat(assayFee) || 0,
+      ingotNumber: ingotNumber.trim(),
+      assayType
+    };
+
+    if (editingId) {
+      setAssayInspections(prev => prev.map(item => item.id === editingId ? itemData : item));
+      showNotification('تم تحديث عملية الفحص بنجاح');
+    } else {
+      setAssayInspections(prev => [itemData, ...prev]);
+      showNotification('تم تسجيل عملية الفحص الجديدة بنجاح');
+    }
+    resetAssayInspectionForm();
+  };
+
+  const loadEditAssayInspection = (item: AssayInspectionItem) => {
+    setEditingId(item.id);
+    setAssayInspectionForm({
+      date: item.date,
+      clientName: item.clientName,
+      weight: String(item.weight),
+      carat: item.carat,
+      pricePerGram: String(item.pricePerGram),
+      totalPrice: String(item.totalPrice),
+      assayFee: String(item.assayFee),
+      ingotNumber: item.ingotNumber,
+      assayType: item.assayType
+    });
+    window.scrollTo({ top: 350, behavior: 'smooth' });
+  };
+
+  const handleDeleteAssayInspection = (id: string) => {
+    triggerConfirm(
+      'تأكيد الحذف',
+      'هل أنت متأكد من حذف عملية الفحص هذه نهائياً؟',
+      () => {
+        setAssayInspections(prev => prev.filter(item => item.id !== id));
+        showNotification('تم حذف عملية الفحص بنجاح', 'info');
+      },
+      'danger',
+      'نعم، احذف',
+      'إلغاء'
+    );
   };
 
   // ADD or UPDATE Purchases
@@ -1404,6 +1558,23 @@ export default function App() {
     try {
       const wb = XLSX.utils.book_new();
 
+      // Formatted sheet for Assay Inspections
+      const assaySheetData = assayInspections.map((item, idx) => ({
+        'م': idx + 1,
+        'التاريخ': item.date,
+        'اسم العميل': item.clientName,
+        'الوزن (جرام)': item.weight,
+        'العيار': item.carat,
+        'سعر الجرام': item.pricePerGram,
+        'الاجمالي': item.totalPrice,
+        'قيمة التحليل': item.assayFee,
+        'رقم السبيكة': item.ingotNumber,
+        'نوع التحليل': item.assayType
+      }));
+      const wsAssay = XLSX.utils.json_to_sheet(assaySheetData);
+      wsAssay['!dir'] = 'rtl';
+      XLSX.utils.book_append_sheet(wb, wsAssay, 'عمليات الفحص');
+
       // Formatted sheet for Purchases
       const purchaseSheetData = purchases.map((item, idx) => ({
         'م': idx + 1,
@@ -1653,7 +1824,28 @@ export default function App() {
         let loadedSuppliersCount = 0;
         let loadedMerchantsCount = 0;
 
+        let parsedAssayInspections: AssayInspectionItem[] = [];
         let parsedPurchases: PurchaseItem[] = [];
+
+        // 0. Parse Assay Inspections
+        const wsAssay = workbook.Sheets['عمليات الفحص'] || workbook.Sheets['سجل عمليات الفحص'] || workbook.Sheets['الفحص والتحليل'];
+        if (wsAssay) {
+          const rows = XLSX.utils.sheet_to_json(wsAssay) as any[];
+          if (rows.length > 0) {
+            parsedAssayInspections = rows.map((row, idx) => ({
+              id: row['المعرّف'] || row['id'] || `imported_ai_${Date.now()}_${idx}`,
+              date: row['التاريخ'] || new Date().toISOString().split('T')[0],
+              clientName: row['اسم العميل'] || row['الاسم'] || 'عميل فحص مستورد',
+              weight: parseFloat(row['الوزن (جرام)'] || row['الوزن'] || 0),
+              carat: String(row['العيار'] || '21'),
+              pricePerGram: parseFloat(row['سعر الجرام'] || 0),
+              totalPrice: parseFloat(row['قيمة الإجمالي'] || row['الاجمالي'] || row['الإجمالي'] || row['قيمة الاجمالي'] || 0),
+              assayFee: parseFloat(row['قيمة التحليل'] || row['تكلفة التحليل'] || 0),
+              ingotNumber: String(row['رقم السبيكة'] || ''),
+              assayType: row['نوع التحليل'] === 'XRF' ? 'XRF' : 'بلدي'
+            }));
+          }
+        }
 
         // 1. Parse Purchases
         const wsPurchases = workbook.Sheets['سجل العمليات'] || workbook.Sheets['مشتريات الذهب اليومية'] || workbook.Sheets['Sheet1'] || workbook.Sheets['المشتريات اليومية'] || workbook.Sheets['المشتريات'];
@@ -1679,6 +1871,17 @@ export default function App() {
         }
 
         const finalizeImport = (merge: boolean) => {
+          if (parsedAssayInspections.length > 0) {
+            if (merge) {
+              setAssayInspections(prev => {
+                const filteredPrev = prev.filter(ai => !parsedAssayInspections.some(upd => upd.id === ai.id));
+                return [...parsedAssayInspections, ...filteredPrev];
+              });
+            } else {
+              setAssayInspections(parsedAssayInspections);
+            }
+          }
+
           if (parsedPurchases.length > 0) {
             if (merge) {
               setPurchases(prev => {
@@ -1791,11 +1994,11 @@ export default function App() {
             }
           }
 
-          showNotification(`تم المزامنة بنجاح من إكسل! تم تحديث المشتريات والموردين والتجار وحسابات مبيعات وخزائن المصانع.`, 'success');
+          showNotification(`تم المزامنة بنجاح من إكسل! تم تحديث المشتريات وعمليات الفحص والموردين والتجار وحسابات مبيعات وخزائن المصانع.`, 'success');
           if (fileInputRef.current) fileInputRef.current.value = '';
         };
 
-        if (parsedPurchases.length > 0) {
+        if (parsedPurchases.length > 0 || parsedAssayInspections.length > 0) {
           triggerConfirm(
             'خيارات استيراد ملف Excel',
             `تم العثور على سجل مبيعات ومشتريات بملف الإكسل.\n\nهل تود دمجها مع بياناتك الحالية؟\n\n- (دمج السجلات): سيقوم بالدمج مع الحفاظ على العمليات المحفوظة.\n- (استبدال كلي): سيقوم بتصفير الدفتر الحالي واستبداله تماماً بملف الإكسل الجديد.`,
@@ -1822,12 +2025,14 @@ export default function App() {
       'تنبيه هام جداً وشامل!',
       'هل أنت متأكد من مسح جميع سجلات المشتريات والموردين والتجار ومبيعات وخزائن المصانع من الذاكرة المحلية وتصفير كافة الجداول نهائياً وبدء دفتر جديد؟ (لا يمكن التراجع عن هذا الإجراء)',
       () => {
+        setAssayInspections([]);
         setPurchases([]);
         setSuppliers([]);
         setMerchants([]);
         setSales([]);
         setFactorySales([]);
         setFactoryTransactions([]);
+        localStorage.setItem('gold_assay_inspections', '[]');
         localStorage.setItem('gold_purchases', '[]');
         localStorage.setItem('gold_suppliers', '[]');
         localStorage.setItem('gold_merchants', '[]');
@@ -1976,6 +2181,32 @@ export default function App() {
           }
         ];
 
+        setAssayInspections([
+          {
+            id: 'ai-mock-1',
+            date: new Date().toISOString().split('T')[0],
+            clientName: 'خالد عبد الرحمن السيوطي',
+            weight: 45.80,
+            carat: '21',
+            pricePerGram: 3150,
+            totalPrice: 144270,
+            assayFee: 200,
+            ingotNumber: 'ING-99482',
+            assayType: 'XRF'
+          },
+          {
+            id: 'ai-mock-2',
+            date: new Date(Date.now() - 86400000).toISOString().split('T')[0],
+            clientName: 'معمل الصاغة الحديث',
+            weight: 12.50,
+            carat: '24',
+            pricePerGram: 3600,
+            totalPrice: 45000,
+            assayFee: 150,
+            ingotNumber: 'ING-44810',
+            assayType: 'بلدي'
+          }
+        ]);
         setPurchases(richMockPurchases);
         setSuppliers(richMockSuppliers);
         setMerchants(richMockMerchants);
@@ -2037,6 +2268,17 @@ export default function App() {
     if (endDate && itemDate > endDate) return false;
     return true;
   };
+
+  const filteredAssayInspections = assayInspections.filter(ai => {
+    const matchesSearch = ai.clientName.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                          ai.carat.includes(searchQuery) ||
+                          ai.ingotNumber.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesCarat = caratFilter === 'الكل' || ai.carat === caratFilter;
+    const matchesAssay = assayFilter === 'الكل' || ai.assayType === assayFilter;
+    const matchesDates = checkDateRange(ai.date);
+
+    return matchesSearch && matchesCarat && matchesAssay && matchesDates;
+  });
 
   const filteredPurchases = purchases.filter(p => {
     const matchesSearch = p.clientName.toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -2311,6 +2553,23 @@ export default function App() {
 
             <nav className="space-y-2">
               <button
+                onClick={() => { setActiveTab('assay_inspections'); resetAssayInspectionForm(); }}
+                className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
+                  activeTab === 'assay_inspections'
+                    ? 'bg-slate-900 text-white shadow-sm border border-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <SlidersHorizontal className={`w-4 h-4 ${activeTab === 'assay_inspections' ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>عمليات الفحص والتحليل</span>
+                </div>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${activeTab === 'assay_inspections' ? 'bg-amber-450 text-slate-950 bg-amber-500' : 'bg-slate-100 text-slate-600'}`}>
+                  {assayInspections.length}
+                </span>
+              </button>
+
+              <button
                 onClick={() => { setActiveTab('purchases'); resetPurchaseForm(); }}
                 className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
                   activeTab === 'purchases'
@@ -2480,7 +2739,37 @@ export default function App() {
               </div>
 
               {/* Purchase Specific Filter options */}
-              {activeTab === 'purchases' ? (
+              {activeTab === 'assay_inspections' ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">تصفية العيار</label>
+                    <select
+                      value={caratFilter}
+                      onChange={(e) => setCaratFilter(e.target.value)}
+                      className="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:ring-1 focus:ring-amber-500 outline-none cursor-pointer"
+                    >
+                      <option>الكل</option>
+                      <option>24</option>
+                      <option>22</option>
+                      <option>21</option>
+                      <option>18</option>
+                      <option>14</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">تصفية الفحص</label>
+                    <select
+                      value={assayFilter}
+                      onChange={(e) => setAssayFilter(e.target.value)}
+                      className="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:ring-1 focus:ring-amber-500 outline-none cursor-pointer"
+                    >
+                      <option>الكل</option>
+                      <option>بلدي</option>
+                      <option>XRF</option>
+                    </select>
+                  </div>
+                </div>
+              ) : activeTab === 'purchases' ? (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-500 mb-1">تصفية العيار</label>
@@ -2521,6 +2810,336 @@ export default function App() {
               )}
 
             </div>
+          </div>
+        )}
+
+        {/* ======================================= */}
+        {/* TAB 0: ASSAY / INSPECTION OPERATIONS (عمليات الفحص) */}
+        {/* ======================================= */}
+        {activeTab === 'assay_inspections' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            
+            {/* Form Column */}
+            <div className="lg:col-span-4 bg-white p-6 rounded-2xl shadow-xs border border-slate-250 border-t-4 border-slate-900">
+              <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+                <h2 className="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-5 h-5 text-slate-900 animate-pulse" />
+                  <span>{editingId ? 'تعديل عملية الفحص المحددة' : 'تسجيل عملية فحص جديدة'}</span>
+                </h2>
+                {editingId && (
+                  <button 
+                    onClick={resetAssayInspectionForm}
+                    className="p-1 px-2 bg-rose-50 text-rose-600 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer hover:bg-rose-105 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>إلغاء</span>
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleAssayInspectionSubmit} className="space-y-4">
+                {/* Date and Assay Type */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">التاريخ</label>
+                    <input
+                      type="date"
+                      value={assayInspectionForm.date}
+                      onChange={(e) => setAssayInspectionForm({ ...assayInspectionForm, date: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-amber-500 outline-none font-bold"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-2">نوع التحليل</label>
+                    <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setAssayInspectionForm({ ...assayInspectionForm, assayType: 'بلدي' })}
+                        className={`py-1 text-center text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                          assayInspectionForm.assayType === 'بلدي'
+                            ? 'bg-white text-slate-900 shadow-xs font-black'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        بلدي
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAssayInspectionForm({ ...assayInspectionForm, assayType: 'XRF' })}
+                        className={`py-1 text-center text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                          assayInspectionForm.assayType === 'XRF'
+                            ? 'bg-white text-slate-900 shadow-xs font-black'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        XRF
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Client Name */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">اسم العميل (مطلوب)</label>
+                  <input
+                    type="text"
+                    value={assayInspectionForm.clientName}
+                    onChange={(e) => setAssayInspectionForm({ ...assayInspectionForm, clientName: e.target.value })}
+                    placeholder="اكتب اسم العميل كاملاً..."
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-amber-500 outline-none font-semibold"
+                    required
+                  />
+                </div>
+
+                {/* Ingot Number & Karat */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">رقم السبيكة</label>
+                    <input
+                      type="text"
+                      value={assayInspectionForm.ingotNumber}
+                      onChange={(e) => setAssayInspectionForm({ ...assayInspectionForm, ingotNumber: e.target.value })}
+                      placeholder="رقم أو علامة السبيكة..."
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-amber-500 outline-none font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">العيار</label>
+                    <input
+                      type="text"
+                      value={assayInspectionForm.carat}
+                      onChange={(e) => setAssayInspectionForm({ ...assayInspectionForm, carat: e.target.value })}
+                      placeholder="مثال: 21، 18"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-amber-500 outline-none font-bold text-center"
+                      required
+                    />
+                  </div>
+                </div>
+
+                {/* Weight, Price per Gram */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">الوزن (جرام)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={assayInspectionForm.weight}
+                      onChange={(e) => updateAssayInspectionCalculations({ weight: e.target.value })}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-center font-black focus:ring-1 focus:ring-amber-500 outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">سعر الجرام (ج.م)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={assayInspectionForm.pricePerGram}
+                      onChange={(e) => updateAssayInspectionCalculations({ pricePerGram: e.target.value })}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-center font-black focus:ring-1 focus:ring-amber-500 outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+
+                {/* Total and Assay Fee */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">الاجمالي (ج.م)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={assayInspectionForm.totalPrice}
+                      onChange={(e) => updateAssayInspectionCalculations({ totalPrice: e.target.value })}
+                      placeholder="الحساب التلقائي..."
+                      className="w-full px-3 py-2 bg-amber-500/5 border border-amber-250 rounded-xl text-xs text-slate-800 font-extrabold outline-none focus:ring-1 focus:ring-amber-500 text-center"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 mb-1">قيمة التحليل (ج.م)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={assayInspectionForm.assayFee}
+                      onChange={(e) => updateAssayInspectionCalculations({ assayFee: e.target.value })}
+                      placeholder="0"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-black text-center text-slate-800 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-3 bg-slate-900 hover:bg-slate-850 text-white rounded-xl font-bold text-xs transition-colors duration-150 flex items-center justify-center gap-2 cursor-pointer shadow-sm mt-2 font-black"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{editingId ? 'حفظ تعديلات الفحص' : 'تسجيل عملية فحص جديدة'}</span>
+                </button>
+              </form>
+            </div>
+
+            {/* List and Statistics Column */}
+            <div className="lg:col-span-8 space-y-6">
+              {/* Metrics Header */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="bg-white p-4.5 rounded-2xl border border-slate-150 shadow-xs">
+                  <span className="text-[10px] font-extrabold text-slate-400 block mb-1">عدد عمليات الفحص</span>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xl font-black text-slate-900">{filteredAssayInspections.length}</span>
+                    <span className="text-[10px] font-bold text-slate-400">عملية</span>
+                  </div>
+                </div>
+                <div className="bg-white p-4.5 rounded-2xl border border-slate-150 shadow-xs">
+                  <span className="text-[10px] font-extrabold text-slate-400 block mb-1">صفوة الأوزان المفحوصة</span>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xl font-black text-amber-600">
+                      {filteredAssayInspections.reduce((sum, item) => sum + item.weight, 0).toFixed(2)}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">جرام</span>
+                  </div>
+                </div>
+                <div className="bg-white p-4.5 rounded-2xl border border-slate-150 shadow-xs">
+                  <span className="text-[10px] font-extrabold text-slate-400 block mb-1">إجمالي تقديرات المسبوكات</span>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xl font-black text-slate-900">
+                      {filteredAssayInspections.reduce((sum, item) => sum + item.totalPrice, 0).toLocaleString()}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">ج.م</span>
+                  </div>
+                </div>
+                <div className="bg-white p-4.5 rounded-2xl border border-slate-150 shadow-xs">
+                  <span className="text-[10px] font-extrabold text-slate-400 block mb-1">أرباح أجور التحليل فحص</span>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xl font-black text-indigo-600">
+                      {filteredAssayInspections.reduce((sum, item) => sum + item.assayFee, 0).toLocaleString()}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">ج.م</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Operations Table */}
+              <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs">
+                <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="font-extrabold text-xs sm:text-sm text-slate-900">جدول عمليات الفحص والتحليل الحالية</h3>
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      جدول يعكس فحص السبائك اليومية، نوع الفحص (بلدي / XRF)، ونسب التقدير والرسوم المستحقة.
+                    </p>
+                  </div>
+                  {googleToken && spreadsheetId && (
+                    <div className="flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      <span className="text-[10px] font-black text-emerald-600">جدول سحابي متزامن</span>
+                    </div>
+                  )}
+                </div>
+
+                {filteredAssayInspections.length === 0 ? (
+                  <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                    <SlidersHorizontal className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                    <p className="text-[11px] font-bold text-slate-500">لا توجد عمليات فحص تطابق شروط التصفية والبحث حالياً</p>
+                    <p className="text-[10px] text-slate-400 mt-1">قم بتغيير خيارات التصفية أو أضف عملية فحص جديدة من النموذج الجانبي</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-slate-150">
+                    <table className="w-full text-right text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold text-[10px]">
+                          <th className="p-3">م</th>
+                          <th className="p-3">التاريخ</th>
+                          <th className="p-3">اسم العميل</th>
+                          <th className="p-3 text-center">رقم السبيكة</th>
+                          <th className="p-3 text-center">الوزن</th>
+                          <th className="p-3 text-center">العيار</th>
+                          <th className="p-3 text-center">سعر الجرام</th>
+                          <th className="p-3 text-center">الإجمالي</th>
+                          <th className="p-3 text-center">قيمة التحليل</th>
+                          <th className="p-3 text-center">نوع التحليل</th>
+                          <th className="p-3 text-center">خيارات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
+                        {filteredAssayInspections.map((item, idx) => (
+                          <tr key={item.id} className="hover:bg-slate-50/75 transition-colors">
+                            <td className="p-3 text-[10px] font-bold text-slate-400">{idx + 1}</td>
+                            <td className="p-3 font-bold font-mono whitespace-nowrap">{item.date}</td>
+                            <td className="p-3 font-extrabold text-slate-900">{item.clientName}</td>
+                            <td className="p-3 text-center font-mono whitespace-nowrap">
+                              {item.ingotNumber ? (
+                                <span className="bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md font-bold">
+                                  {item.ingotNumber}
+                                </span>
+                              ) : (
+                                <span className="text-slate-350 italic">-</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-center font-black font-mono">{item.weight.toFixed(2)} جم</td>
+                            <td className="p-3 text-center">
+                              <span className="bg-amber-100/50 text-amber-800 px-1.5 py-0.5 rounded-lg font-black text-[10px]">
+                                {item.carat}
+                              </span>
+                            </td>
+                            <td className="p-3 text-center font-mono">{item.pricePerGram.toLocaleString()} ج.م</td>
+                            <td className="p-3 text-center font-black text-slate-900">{item.totalPrice.toLocaleString()} ج.م</td>
+                            <td className="p-3 text-center font-black text-indigo-705 text-indigo-700">{item.assayFee.toLocaleString()} ج.م</td>
+                            <td className="p-3 text-center">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                item.assayType === 'XRF' 
+                                  ? 'bg-blue-50 text-blue-700' 
+                                  : 'bg-teal-50 text-teal-700'
+                              }`}>
+                                {item.assayType}
+                              </span>
+                            </td>
+                            <td className="p-3 text-center">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => loadEditAssayInspection(item)}
+                                  className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer transition-colors"
+                                  title="تعديل العملية"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAssayInspection(item.id)}
+                                  className="p-1.5 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-lg cursor-pointer transition-colors"
+                                  title="حذف العملية"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-slate-50/80 font-black border-t-2 border-slate-200">
+                          <td className="p-3 text-left font-extrabold" colSpan={4}>المجموع الإجمالي لتلك الصفحة:</td>
+                          <td className="p-3 text-center font-mono">
+                            {filteredAssayInspections.reduce((sum, item) => sum + item.weight, 0).toFixed(2)} جم
+                          </td>
+                          <td className="p-3" colSpan={2}></td>
+                          <td className="p-3 text-center text-slate-950 bg-amber-500/10 font-mono">
+                            {filteredAssayInspections.reduce((sum, item) => sum + item.totalPrice, 0).toLocaleString()} ج.م
+                          </td>
+                          <td className="p-3 text-center text-indigo-700 font-mono">
+                            {filteredAssayInspections.reduce((sum, item) => sum + item.assayFee, 0).toLocaleString()} ج.م
+                          </td>
+                          <td className="p-3" colSpan={2}></td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
           </div>
         )}
 
