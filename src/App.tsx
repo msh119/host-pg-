@@ -444,6 +444,8 @@ export default function App() {
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [googleAuthLastError, setGoogleAuthLastError] = useState<{ code?: string; message?: string } | null>(null);
+  const [showFaqGuide, setShowFaqGuide] = useState(false);
   const [spreadsheetId, setSpreadsheetId] = useState<string>(() => {
     return localStorage.getItem('google_sheets_spreadsheet_id') || '';
   });
@@ -515,16 +517,22 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
+    setGoogleAuthLastError(null);
     try {
       const result = await googleSignIn();
       if (result) {
         setGoogleUser(result.user);
         setGoogleToken(result.accessToken);
+        setGoogleAuthLastError(null);
         showNotification('تم تسجيل الدخول بحساب Google بنجاح!', 'success');
         await loadUserSpreadsheets(result.accessToken);
       }
     } catch (err: any) {
-      showNotification('فشل تسجيل الدخول بـ Google: ' + (err.message || err), 'error');
+      console.error('Google Sign-In Error Details:', err);
+      const errCode = err.code || 'unknown';
+      const errMsg = err.message || String(err);
+      setGoogleAuthLastError({ code: errCode, message: errMsg });
+      showNotification('فشل تسجيل الدخول بـ Google: ' + errMsg, 'error');
     } finally {
       setIsGoogleLoading(false);
     }
@@ -4764,27 +4772,154 @@ export default function App() {
                   </div>
 
                   {!googleUser ? (
-                    <div className="py-8 text-center flex flex-col items-center justify-center">
+                    <div className="py-6 text-center flex flex-col items-center justify-center">
                       <div className="w-12 h-12 rounded-full bg-slate-50 border border-slate-200 flex items-center justify-center mb-3">
                         <Lock className="w-5 h-5 text-slate-400" />
                       </div>
-                      <h4 className="text-xs font-black text-slate-700 mb-1">حساب جوجل غير مرتبط हालياً</h4>
+                      <h4 className="text-xs font-black text-slate-700 mb-1">حساب جوجل غير مرتبط حالياً</h4>
                       <p className="text-[11px] text-slate-450 max-w-sm mb-5 leading-relaxed">
                         بمجرد ربط حسابك، سيقوم النظام تلقائياً بإنشاء أو اختيار ملفات الجداول الذكية ورفع بيانات (المشتريات والموردين والتجار) وتحديثها لحظياً.
                       </p>
+                      
                       <button
                         onClick={handleGoogleSignIn}
                         disabled={isGoogleLoading}
-                        className="py-3 px-5 bg-slate-900 hover:bg-slate-800 text-amber-400 hover:text-white rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer transition-transform active:scale-98 disabled:opacity-50"
+                        className="py-3 px-5 bg-slate-900 hover:bg-slate-800 text-amber-500 hover:text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-98 disabled:opacity-50"
                       >
-                        <svg className="w-4 h-4 fill-current text-amber-500" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                        <svg className="w-4 h-4 fill-current text-amber-500 shrink-0" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                           <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
                           <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
                           <path d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.08H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.92l2.85-2.22.81-.6z" fill="#FBBC05"/>
                           <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.08l3.66 2.84c.87-2.6 3.3-4.54 6.16-4.54z" fill="#EA4335"/>
                         </svg>
-                        <span className="mr-2">ربط حساب Google الآمن ومزامنة Sheets</span>
+                        <span className="mr-2">
+                          {isGoogleLoading ? 'جاري الاتصال بجوجل...' : 'ربط حساب Google الآمن ومزامنة Sheets'}
+                        </span>
                       </button>
+
+                      {/* Explicit diagnostic errors & step-by-step resolve for GitHub/Vercel */}
+                      {googleAuthLastError && (
+                        <div className="mt-4 w-full text-right bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-xs text-rose-900 space-y-2 max-w-sm">
+                          <div className="flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                            <div>
+                              <p className="font-extrabold text-rose-950">تفاصيل خطأ الاتصال والربط السحابي:</p>
+                              <code className="block bg-rose-100 p-1 rounded font-mono text-[10px] mt-1 text-rose-800 break-all select-all">
+                                {googleAuthLastError.code}: {googleAuthLastError.message}
+                              </code>
+                            </div>
+                          </div>
+                          
+                          {googleAuthLastError.code === 'auth/unauthorized-domain' && (
+                            <p className="text-[10px] text-rose-800 leading-relaxed font-semibold">
+                              💡 <b>السبب الأساسي:</b> نطاق موقعك الحالي <b>({window.location.hostname})</b> غير مفعل في قائمة النطاقات المعتمدة لتسجيل الدخول في لوحة تحكم Firebase Auth الخاصة بمشروعك لتأمين العمليات.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Detailed Step-by-Step interactive Help Center */}
+                      <div className="mt-5 w-full border-t border-slate-100 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setShowFaqGuide(!showFaqGuide)}
+                          className="text-xs font-bold text-amber-700 hover:text-amber-900 flex items-center justify-center gap-1.5 mx-auto bg-amber-500/5 hover:bg-amber-500/10 p-2.5 rounded-xl cursor-pointer transition-all border border-amber-300/20"
+                        >
+                          <span>⚠️ تواجه مشكلة في ربط جوجل على فرسيل (Vercel) أو GitHub؟</span>
+                          <span className="text-[10px] px-1.5 py-0.5 bg-amber-500 text-slate-950 rounded font-black mr-2">
+                            {showFaqGuide ? 'إخفاء دليل الحل' : 'انقر لعرض حل المشكلة'}
+                          </span>
+                        </button>
+
+                        {showFaqGuide && (
+                          <div className="mt-4 text-right bg-slate-50 text-slate-700 text-xs p-4 rounded-xl space-y-3.5 border border-slate-250 leading-relaxed shadow-xs">
+                            <h5 className="font-black text-slate-900 text-center text-xs pb-1.5 border-b border-slate-200">
+                              🛠️ حل مشكلة تسجيل الدخول بـ Google على Vercel و GitHub Pages
+                            </h5>
+                            
+                            <p className="text-[11px] text-slate-500 leading-relaxed">
+                              نظراً لأن المشروع يستخدم ربطاً مباشراً لحساب Google لضمان سرية حساباتك بالذهب، فإن جوجل وفيسبوك وفايربيز تشترط تفعيل عنوان النطاق الخاص بك يدوياً لحماية الموقع من الاختراقات. اتبع الخطوات الـ 3 البسيطة أدناه لطلب التفعيل:
+                            </p>
+
+                            <ol className="space-y-3 list-decimal list-inside text-[11px] text-slate-850 font-semibold">
+                              <li className="space-y-1">
+                                <b>إضافة النطاق المعتمد لـ Firebase:</b>
+                                <p className="text-[10px] text-slate-500 font-normal mr-4 block">
+                                  1. اذهب إلى لوحة تحكم فايربيز:{' '}
+                                  <a 
+                                    href="https://console.firebase.google.com/project/gen-lang-client-0718410343/authentication/settings" 
+                                    target="_blank" 
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 underline font-extrabold"
+                                  >
+                                    إعدادات Firebase Authentication
+                                  </a>
+                                  <br />
+                                  2. توجه إلى علامة التبويب <b>Authorized Domains (النطاقات المعتمدة)</b>.
+                                  <br />
+                                  3. اضغط على زر <b>إضافة نطاق (Add Domain)</b>.
+                                  <br />
+                                  4. انسخ نطاقك الحالي والصقه واكبس حفظ:
+                                </p>
+                                <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 text-white font-mono rounded-lg justify-between select-all max-w-xs text-[10px] mr-4 mt-1">
+                                  <span>{window.location.hostname}</span>
+                                  <button
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(window.location.hostname);
+                                      showNotification('تم نسخ النطاق إلى الحافظة!', 'success');
+                                    }}
+                                    className="p-1 px-1.5 bg-amber-500 text-slate-950 text-[8px] sm:text-[9px] rounded font-black cursor-pointer hover:bg-amber-400"
+                                  >
+                                    نسخ النطاق 📋
+                                  </button>
+                                </div>
+                              </li>
+
+                              <li className="space-y-1">
+                                <b>تحديث نطاق إعادة التوجيه لـ Google APIs:</b>
+                                <p className="text-[10px] text-slate-500 font-normal mr-4 block">
+                                  1. اذهب وتوجه إلى لوحة جوجل كلاود لمشروعك:{' '}
+                                  <a 
+                                    href="https://console.cloud.google.com/apis/credentials?project=gen-lang-client-0718410343" 
+                                    target="_blank" 
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 underline font-extrabold"
+                                  >
+                                    أوراق اعتماد Google OAuth
+                                  </a>
+                                  <br />
+                                  2. اضغط على تعديل لـ <b>Web Client ID</b>.
+                                  <br />
+                                  3. تحت <b>Authorized JavaScript origins</b>، تأكد من إضافة رابط موقعك كاملاً:
+                                </p>
+                                <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 text-white font-mono rounded-lg justify-between select-all max-w-xs text-[10px] mr-4 mt-1">
+                                  <span>{window.location.origin}</span>
+                                  <button
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(window.location.origin);
+                                      showNotification('تم نسخ الرابط بالكامل!', 'success');
+                                    }}
+                                    className="p-1 px-1.5 bg-amber-500 text-slate-950 text-[8px] sm:text-[9px] rounded font-black cursor-pointer hover:bg-amber-400"
+                                  >
+                                    نسخ 📋
+                                  </button>
+                                </div>
+                              </li>
+
+                              <li className="space-y-1">
+                                <b>إصلاح حظر النوافذ المنبثقة:</b>
+                                <p className="text-[10px] text-slate-500 font-normal mr-4 leading-relaxed">
+                                  إذا قمت بالنقر على زر تسجيل الدخول ولم تفتح نافذة جوجل، يرجى تأكيد السماح بالنوافذ المنبثقة <b>(Allow Popups)</b> من شريط عنوان المتصفح بالأعلى في الركن الأيسر أو الأيمن، ثم أعد الضغط للربط.
+                                </p>
+                              </li>
+                            </ol>
+                            
+                            <div className="p-2.5 bg-amber-50 border border-amber-200/50 text-amber-900 rounded-lg text-[10px] font-semibold">
+                              💡 <b>مكسب إضافي:</b> يمكنك أيضاً دائماً استخدام ميزة التصدير والاستيراد اليدوي لملفات الاكسل <b>(.xlsx)</b> المتكاملة بنقرة واحدة من اللوحة المجاورة في أي وقت كحل بديل ومستقر تماماً في وضع عدم الاتصال!
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-5">
