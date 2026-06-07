@@ -15,6 +15,8 @@ import {
   Calendar, 
   Coins, 
   Users, 
+  UserPlus,
+  Factory,
   TrendingUp, 
   TrendingDown,
   RefreshCw, 
@@ -41,6 +43,7 @@ import {
   listSpreadsheets,
   createSpreadsheet,
   pushToGoogleSheets,
+  pushAllClientsToGoogleSheets,
   pullFromGoogleSheets
 } from './googleSheetsService';
 
@@ -411,6 +414,32 @@ export default function App() {
     localStorage.setItem('gold_factory_transactions', JSON.stringify(factoryTransactions));
   }, [factoryTransactions]);
 
+  // Admin Authentication State
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    return localStorage.getItem('admin_authenticated_mas2026') === 'true';
+  });
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const handleAdminLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (adminPasscode === '.mas2026' || adminPasscode === 'mas2026') {
+      localStorage.setItem('admin_authenticated_mas2026', 'true');
+      setIsAuthenticated(true);
+      setAuthError(null);
+      showNotification('تم تسجيل الدخول بصلاحيات المسؤول بنجاح فائق!', 'success');
+    } else {
+      setAuthError('الرمز المدخل غير صحيح! يرجى إعادة المحاولة.');
+    }
+  };
+
+  const handleAdminLogout = () => {
+    localStorage.removeItem('admin_authenticated_mas2026');
+    setIsAuthenticated(false);
+    setAdminPasscode('');
+    showNotification('تم تسجيل الخروج بنجاح فائق.', 'info');
+  };
+
   // Google Sheets integration state
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [googleToken, setGoogleToken] = useState<string | null>(null);
@@ -419,6 +448,11 @@ export default function App() {
     return localStorage.getItem('google_sheets_spreadsheet_id') || '';
   });
   const [userSheetsList, setUserSheetsList] = useState<Array<{ id: string; name: string }>>([]);
+
+  // Auto-Sync States
+  const [isAutoSyncing, setIsAutoSyncing] = useState(false);
+  const [autoSyncStatus, setAutoSyncStatus] = useState<'idle' | 'syncing' | 'success' | 'error'>('idle');
+  const [autoSyncError, setAutoSyncError] = useState<string | null>(null);
 
   const loadUserSpreadsheets = async (token: string) => {
     try {
@@ -443,6 +477,41 @@ export default function App() {
     );
     return () => unsubscribe();
   }, []);
+
+  // Reactive Debounced Automatic Sync Engine (Ensures Google Connection is Live and Auto-syncing)
+  useEffect(() => {
+    if (!googleToken || !spreadsheetId) {
+      setAutoSyncStatus('idle');
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsAutoSyncing(true);
+      setAutoSyncStatus('syncing');
+      setAutoSyncError(null);
+      try {
+        await pushAllClientsToGoogleSheets(
+          googleToken,
+          spreadsheetId,
+          purchases,
+          suppliers,
+          merchants,
+          sales,
+          factorySales,
+          factoryTransactions
+        );
+        setAutoSyncStatus('success');
+      } catch (err: any) {
+        console.error('Auto Sync Engine Failed:', err);
+        setAutoSyncStatus('error');
+        setAutoSyncError(err.message || String(err));
+      } finally {
+        setIsAutoSyncing(false);
+      }
+    }, 2000); // 2-second debounce timer to bundle quick changes together
+
+    return () => clearTimeout(timer);
+  }, [googleToken, spreadsheetId, purchases, suppliers, merchants, sales, factorySales, factoryTransactions]);
 
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
@@ -503,13 +572,22 @@ export default function App() {
     }
 
     triggerConfirm(
-      'تنبيه المزامنة السحابية',
-      'هل أنت متأكد من رغبتك في تصدير البيانات المحلية إلى ورقة عمل Google Sheets المحددة؟\n\nهذا الإجراء سيقوم بمسح واستبدال محتوى الصفحات (المشتريات، الموردين، التجار) بجدول Google Sheets الحالي ليتطابق تماماً مع بيانات تطبيقك المحلية.',
+      'تنبيه المزامنة السحابية الشاملة',
+      'هل أنت متأكد من رغبتك في تصدير البيانات المحلية إلى ورقة عمل Google Sheets المحددة؟\n\nهذا الإجراء سيقوم بتحديث ومزامنة كافة الصفحات الأساسية (المشتريات، الموردين، التجار، مبيعات المصانع، الخزائن) بالإضافة إلى إنشاء شيت/صفحة منفصلة تماماً لكل عميل ومورد وتاجر ومصنع لعرض حساباته التفصيلية أونلاين.',
       async () => {
         setIsGoogleLoading(true);
         try {
-          await pushToGoogleSheets(googleToken, spreadsheetId, purchases, suppliers, merchants);
-          showNotification('تم تصدير وتحديث كافة البيانات في Google Sheets بنجاح فائق!', 'success');
+          await pushAllClientsToGoogleSheets(
+            googleToken,
+            spreadsheetId,
+            purchases,
+            suppliers,
+            merchants,
+            sales,
+            factorySales,
+            factoryTransactions
+          );
+          showNotification('تم تصدير وتحديث كافة البيانات والحسابات الفردية للشركاء في Google Sheets بنجاح فائق!', 'success');
         } catch (err: any) {
           showNotification('فشل تصدير البيانات سحابياً: ' + (err.message || err), 'error');
         } finally {
@@ -534,7 +612,7 @@ export default function App() {
 
     triggerConfirm(
       'تنبيه الاستيراد السحابي',
-      'هل أنت متأكد من رغبتك في جلب/استيراد البيانات من ورقة عمل Google Sheets المحددة؟\n\nهذا الإجراء سيقوم بمسح واستبدال بياناتك المحلية الحالية في هذا المتصفح لتتطابق تماماً مع محتويات جدول Google Sheets.',
+      'هل أنت متأكد من رغبتك في جلب/استيراد كافة البيانات من ورقة عمل Google Sheets المحددة؟\n\nهذا الإجراء سيقوم بمسح واستبدال بياناتك المحلية الحالية في هذا المتصفح لتتطابق تماماً مع محتويات جدول Google Sheets.',
       async () => {
         setIsGoogleLoading(true);
         try {
@@ -542,7 +620,10 @@ export default function App() {
           setPurchases(imported.purchases);
           setSuppliers(imported.suppliers);
           setMerchants(imported.merchants);
-          showNotification('تم استيراد ومزامنة البيانات من Google Sheets بنجاح!', 'success');
+          if (imported.sales) setSales(imported.sales);
+          if (imported.factorySales) setFactorySales(imported.factorySales);
+          if (imported.factoryTransactions) setFactoryTransactions(imported.factoryTransactions);
+          showNotification('تم استيراد ومزامنة كافة الجداول وقواعد البيانات مع Google Sheets بنجاح!', 'success');
         } catch (err: any) {
           showNotification('فشل استيراد البيانات سحابياً: ' + (err.message || err), 'error');
         } finally {
@@ -1328,6 +1409,139 @@ export default function App() {
     }
   };
 
+  const handleExportPartnerExcel = (partnerName: string, partnerType: 'client' | 'supplier' | 'merchant' | 'factory') => {
+    try {
+      const wb = XLSX.utils.book_new();
+      let sheetName = '';
+      let sheetData: any[] = [];
+
+      if (partnerType === 'client') {
+        sheetName = `العميل - ${partnerName.slice(0, 15)}`;
+        const cPurchases = purchases.filter(p => p.clientName.trim() === partnerName.trim());
+        sheetData = cPurchases.map((p, idx) => ({
+          'م': idx + 1,
+          'التاريخ': p.date,
+          'الوزن (جرام)': p.weight,
+          'العيار': p.carat,
+          'سعر الجرام': p.pricePerGram,
+          'الإجمالي ج.م': p.totalPrice,
+          'المدفوع ج.م': p.paidAmount,
+          'المتبقي ج.م': p.remaining,
+          'الحالة': p.status
+        }));
+      } else if (partnerType === 'supplier') {
+        sheetName = `المورد - ${partnerName.slice(0, 15)}`;
+        const sDeposits = suppliers.filter(s => s.supplierName.trim() === partnerName.trim());
+        const sPurchases = purchases.filter(p => p.supplierName?.trim() === partnerName.trim());
+        
+        const combined: any[] = [];
+        sDeposits.forEach(d => {
+          combined.push({
+            'التاريخ': d.date,
+            'نوع العملية': 'إيداع نقدي / توريد ذهب خام من المورد',
+            'المبلغ ج.م': d.value,
+            'الوزن جرام': d.weight,
+            'التفاصيل': 'إيداع رصيد بالدفتر'
+          });
+        });
+        sPurchases.forEach(p => {
+          combined.push({
+            'التاريخ': p.date,
+            'نوع العملية': `تمويل شراء لعميل: ${p.clientName}`,
+            'المبلغ ج.م': -(p.paidAmount + p.assayFee),
+            'الوزن جرام': p.weight,
+            'التفاصيل': `شراء عيار ${p.carat} بسعر ${p.pricePerGram}`
+          });
+        });
+        combined.sort((a, b) => String(a['التاريخ']).localeCompare(String(b['التاريخ'])));
+        sheetData = combined.map((item, idx) => ({ 'م': idx + 1, ...item }));
+      } else if (partnerType === 'merchant') {
+        sheetName = `التاجر - ${partnerName.slice(0, 15)}`;
+        const mGeneral = merchants.filter(m => m.merchantName.trim().toLowerCase() === partnerName.trim().toLowerCase());
+        const mSales = sales.filter(s => s.merchantName.trim().toLowerCase() === partnerName.trim().toLowerCase());
+        
+        const combined: any[] = [];
+        mGeneral.forEach(g => {
+          combined.push({
+            'التاريخ': g.date,
+            'نوع العملية': 'إيداع دفعات بالخزينة كاش',
+            'المبلغ ج.م': g.value,
+            'الوزن جرام': g.weight,
+            'التفاصيل': 'رصيد إضافي مسدد'
+          });
+        });
+        mSales.forEach(s => {
+          combined.push({
+            'التاريخ': s.date,
+            'نوع العملية': 'شراء ذهب منا (فاتورة بيع)',
+            'المبلغ ج.م': -s.totalPrice,
+            'الوزن جرام': s.weight,
+            'التفاصيل': `سعر ${s.pricePerGram}، عيار ${s.carat}، سدد ${s.receivedCash} ج.م`
+          });
+          if (s.receivedCash > 0) {
+            combined.push({
+              'التاريخ': s.date,
+              'نوع العملية': 'دفعة سداد نقدي للمبيعات',
+              'المبلغ ج.م': s.receivedCash,
+              'الوزن جرام': 0,
+              'التفاصيل': 'مسدد نقداً للفاتورة'
+            });
+          }
+          if (s.receivedGold > 0) {
+            combined.push({
+              'التاريخ': s.date,
+              'نوع العملية': 'تسوية سداد بذهب كسر ومسبوكات',
+              'المبلغ ج.م': 0,
+              'الوزن جرام': s.receivedGold,
+              'التفاصيل': 'مسدد بذهب لكسر الفاتورة'
+            });
+          }
+        });
+        combined.sort((a, b) => String(a['التاريخ']).localeCompare(String(b['التاريخ'])));
+        sheetData = combined.map((item, idx) => ({ 'م': idx + 1, ...item }));
+      } else if (partnerType === 'factory') {
+        sheetName = `المصنع - ${partnerName.slice(0, 15)}`;
+        const fSales = factorySales.filter(fs => fs.factoryName.trim().toLowerCase() === partnerName.trim().toLowerCase());
+        const fTransactions = factoryTransactions.filter(ft => ft.factoryName.trim().toLowerCase() === partnerName.trim().toLowerCase());
+        
+        const combined: any[] = [];
+        fSales.forEach(fs => {
+          combined.push({
+            'التاريخ': fs.date,
+            'نوع الحركة': 'فاتورة بيع للمصنع (تصدير ذهب غفل)',
+            'المبلغ ج.م': -fs.totalPrice,
+            'الذهب الصافي (عيار 1000) جرام': fs.fineGoldWeight,
+            'ملاحظات': `وزن ${fs.weight} غ، عيار سهم ${fs.caliberShare} بسعر ${fs.pricePerGram}`
+          });
+        });
+        fTransactions.forEach(ft => {
+          combined.push({
+            'التاريخ': ft.date,
+            'نوع الحركة': ft.type,
+            'المبلغ ج.م': ft.amountCash,
+            'الذهب الصافي (عيار 1000) جرام': ft.amountGoldFine,
+            'ملاحظات': ft.notes || ''
+          });
+        });
+        combined.sort((a, b) => String(a['التاريخ']).localeCompare(String(b['التاريخ'])));
+        sheetData = combined.map((item, idx) => ({ 'م': idx + 1, ...item }));
+      }
+
+      if (sheetData.length === 0) {
+        showNotification(`لا توجد سجلات محاسبية مسجلة لـ: ${partnerName}`, 'info');
+        return;
+      }
+
+      const ws = XLSX.utils.json_to_sheet(sheetData);
+      ws['!dir'] = 'rtl';
+      XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      XLSX.writeFile(wb, `كشف_حساب_تفصيلي_${partnerName}.xlsx`);
+      showNotification(`تم استخراج وتحميل كشف حساب إكسل مستقل بنجاح لـ: ${partnerName}`);
+    } catch (err: any) {
+      showNotification(`فشل التصدير: ${err.message}`, 'error');
+    }
+  };
+
   // EXCEL IMPORT & SYNC (مزامنة وقراءة البيانات من ملف إكسل بالكامل وإضافتها وتحديثها)
   const handleImportExcel = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1781,6 +1995,67 @@ export default function App() {
   const totalMerchantsWeight = filteredMerchants.reduce((acc, m) => acc + m.weight, 0);
   const totalMerchantsValue = filteredMerchants.reduce((acc, m) => acc + m.value, 0);
 
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen text-slate-100 bg-slate-950 flex items-center justify-center p-4 antialiased selection:bg-amber-500 selection:text-slate-950" dir="rtl">
+        {/* Background Gradients */}
+        <div className="absolute inset-0 bg-radial-gradient from-amber-500/10 via-transparent to-transparent opacity-60"></div>
+        <div className="absolute top-0 left-0 right-0 h-[100px] bg-gradient-to-b from-slate-900 to-transparent"></div>
+
+        <div className="w-full max-w-md bg-slate-900 border border-slate-800/80 rounded-3xl p-6 sm:p-8 shadow-2xl relative z-10 overflow-hidden">
+          {/* Subtle gold decoration ornament */}
+          <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-l from-amber-300 via-amber-550 to-amber-600"></div>
+          
+          <div className="flex flex-col items-center text-center space-y-6">
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-400 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/10 border border-amber-300/20">
+              <Lock className="w-7 h-7 text-slate-950 animate-pulse" />
+            </div>
+            
+            <div className="space-y-2">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">نظام بريق المحاسبي للذهب</h1>
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold">بوابة الإشراف والحماية الآمنة</span>
+              <p className="text-xs text-slate-400 leading-relaxed max-w-xs mx-auto">
+                هذا النظام محمي ومخصص فقط للعمليات المعتمدة ومحمي بالرمز السري، يرجى إدخال الرمز للمتابعة.
+              </p>
+            </div>
+
+            <form onSubmit={handleAdminLogin} className="w-full space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-right text-[11px] font-bold text-slate-300 mr-1">رمز الدخول الآمن (Passcode)</label>
+                <input
+                  type="password"
+                  placeholder="••••••••"
+                  value={adminPasscode}
+                  onChange={(e) => setAdminPasscode(e.target.value)}
+                  className="w-full px-4 py-3 bg-slate-950 border border-slate-800 rounded-xl text-center text-white font-mono tracking-widest placeholder-slate-700 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-all text-sm"
+                  autoFocus
+                />
+              </div>
+
+              {authError && (
+                <div className="bg-red-950/30 border border-red-900/50 text-red-400 px-3 py-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  <span>{authError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full py-3 px-4 bg-gradient-to-r from-amber-400 to-amber-600 hover:from-amber-500 hover:to-amber-700 text-slate-950 font-black text-xs sm:text-sm rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-98"
+              >
+                <span>دخول لوحة التحكم</span>
+              </button>
+            </form>
+
+            <div className="border-t border-slate-800/80 pt-4 w-full text-[10px] text-slate-500 font-medium whitespace-nowrap">
+              نظام بريق للمحاسبة الفنية لإدارة حسابات الذهب والأطقم © {new Date().getFullYear()}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen text-slate-800 bg-[#f8fafc] p-4 sm:p-8 pb-20 select-none antialiased" dir="rtl">
       
@@ -1868,7 +2143,7 @@ export default function App() {
             </div>
             <div className="text-[10px] text-slate-400 mt-1 flex justify-between">
               <span>المتبقي المطلوب:</span>
-              <span className="font-black text-rose-650">
+              <span className="font-black text-rose-600">
                 {totalPurchasesRemaining.toLocaleString()} ج.م
               </span>
             </div>
@@ -1926,75 +2201,126 @@ export default function App() {
         </div>
       )}
 
-      {/* MAIN LAYOUT STRUCTURE WITH VIEW CONTROL TABS */}
+      {/* MAIN LAYOUT STRUCTURE WITH VIEW CONTROL SIDEBAR */}
       <main className="max-w-7xl mx-auto">
-        
-        {/* Navigation Tabs bar */}
-        <div className="flex border-b border-slate-200 mb-8 bg-white p-2 rounded-2xl shadow-xs gap-1.5">
-          <button
-            onClick={() => { setActiveTab('purchases'); resetPurchaseForm(); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm tracking-wide transition-all duration-200 cursor-pointer ${
-              activeTab === 'purchases'
-                ? 'bg-slate-900 text-white border border-slate-900 shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
-            }`}
-          >
-            <Coins className="w-4 h-4 text-amber-500" />
-            <span>سجل دفتر الشراء اليومي للذهب</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeTab === 'purchases' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-slate-100 text-slate-800'}`}>{purchases.length}</span>
-          </button>
+        <div className="flex flex-col lg:flex-row gap-8 items-start">
           
-          <button
-            onClick={() => { setActiveTab('suppliers'); resetSupplierForm(); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm tracking-wide transition-all duration-200 cursor-pointer ${
-              activeTab === 'suppliers'
-                ? 'bg-slate-900 text-white border border-slate-900 shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
-            }`}
-          >
-            <Users className="w-4 h-4 text-amber-500" />
-            <span>سجل قائمة الموردين</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeTab === 'suppliers' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-slate-100 text-slate-800'}`}>{suppliers.length}</span>
-          </button>
+          {/* Navigation Sidebar Panel (positioned on the right side on desktop under RTL) */}
+          <aside className="w-full lg:w-80 lg:shrink-0 bg-white p-5 rounded-3xl border border-slate-200 shadow-xs space-y-6 lg:sticky lg:top-8">
+            <div className="border-b border-slate-150 pb-4">
+              <span className="text-[10px] font-black text-amber-600 block mb-0.5 tracking-wider uppercase">لوحة التحكم والملاحة</span>
+              <h2 className="font-extrabold text-sm text-slate-905">سجل أقسام بريق اليومية</h2>
+              <p className="text-[10px] text-slate-400 mt-1">تنقل بسهولة بين مهام الإدارة والمحاسبة الفنية للذهب</p>
+            </div>
 
-          <button
-            onClick={() => { setActiveTab('merchants'); resetMerchantForm(); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm tracking-wide transition-all duration-200 cursor-pointer ${
-              activeTab === 'merchants'
-                ? 'bg-slate-900 text-white border border-slate-900 shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4 text-amber-500" />
-            <span>سجل قائمة التجار</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeTab === 'merchants' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-slate-100 text-slate-800'}`}>{merchants.length}</span>
-          </button>
+            <nav className="space-y-2">
+              <button
+                onClick={() => { setActiveTab('purchases'); resetPurchaseForm(); }}
+                className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
+                  activeTab === 'purchases'
+                    ? 'bg-slate-900 text-white shadow-sm border border-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Coins className={`w-4 h-4 ${activeTab === 'purchases' ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>سجل الشراء للذهب</span>
+                </div>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${activeTab === 'purchases' ? 'bg-amber-450 text-slate-950 bg-amber-500' : 'bg-slate-100 text-slate-600'}`}>
+                  {purchases.length}
+                </span>
+              </button>
 
-          <button
-            onClick={() => { setActiveTab('factories'); resetFactoryForm(); resetFactoryTransactionForm(); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm tracking-wide transition-all duration-200 cursor-pointer ${
-              activeTab === 'factories'
-                ? 'bg-slate-900 text-white border border-slate-900 shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
-            }`}
-          >
-            <Scale className="w-4 h-4 text-amber-500" />
-            <span>حسابات ومبيعات المصانع</span>
-            <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activeTab === 'factories' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-slate-100 text-slate-800'}`}>{factorySales.length}</span>
-          </button>
+              <button
+                onClick={() => { setActiveTab('suppliers'); resetSupplierForm(); }}
+                className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
+                  activeTab === 'suppliers'
+                    ? 'bg-slate-900 text-white shadow-sm border border-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Users className={`w-4 h-4 ${activeTab === 'suppliers' ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>حسابات الموردين</span>
+                </div>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${activeTab === 'suppliers' ? 'bg-amber-450 text-slate-950 bg-amber-500' : 'bg-slate-100 text-slate-600'}`}>
+                  {suppliers.length}
+                </span>
+              </button>
 
-          <button
-            onClick={() => setActiveTab('sync')}
-            className={`flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm tracking-wide transition-all duration-200 cursor-pointer ${
-              activeTab === 'sync'
-                ? 'bg-amber-500 text-slate-950 border border-amber-500 shadow-sm font-black'
-                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
-            }`}
-          >
-            <Settings className="w-4 h-4 text-emerald-600" />
-            <span>لوحة التحكم والإعدادات الشاملة</span>
-          </button>
-        </div>
+              <button
+                onClick={() => { setActiveTab('merchants'); resetMerchantForm(); }}
+                className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
+                  activeTab === 'merchants'
+                    ? 'bg-slate-900 text-white shadow-sm border border-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <TrendingUp className={`w-4 h-4 ${activeTab === 'merchants' ? 'text-amber-400' : 'text-slate-400'}`} />
+                  <span>قائمة صاغة التجار</span>
+                </div>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${activeTab === 'merchants' ? 'bg-amber-450 text-slate-950 bg-amber-500' : 'bg-slate-100 text-slate-600'}`}>
+                  {merchants.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => { setActiveTab('factories'); resetFactoryForm(); resetFactoryTransactionForm(); }}
+                className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
+                  activeTab === 'factories'
+                    ? 'bg-slate-900 text-white shadow-sm border border-slate-900'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Scale className={`w-4 h-4 ${activeTab === 'factories' ? 'text-amber-400' : 'text-slate-450'}`} />
+                  <span>حسابات المصانع</span>
+                </div>
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-black ${activeTab === 'factories' ? 'bg-amber-455 text-slate-955 bg-amber-500' : 'bg-slate-100 text-slate-600'}`}>
+                  {factorySales.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('sync')}
+                className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-xl font-extrabold text-xs transition-all duration-200 cursor-pointer ${
+                  activeTab === 'sync'
+                    ? 'bg-amber-550 text-slate-950 font-black shadow-sm border border-amber-500 bg-amber-500'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950 border border-transparent'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Settings className={`w-4 h-4 ${activeTab === 'sync' ? 'text-slate-900 font-extrabold' : 'text-slate-400'}`} />
+                  <span>لوحة التزامن والإعدادات</span>
+                </div>
+              </button>
+            </nav>
+
+            {/* Connection Information inside sidebar */}
+            <div className="border-t border-slate-150 pt-4 space-y-3">
+              <span className="text-[10px] font-bold text-slate-500 block">حالة الاتصال والمسؤول:</span>
+              <div className="flex items-center justify-between text-[11px] bg-slate-50/80 p-2.5 rounded-xl border border-slate-150">
+                <span className="font-semibold text-slate-550 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse inline-block"></span>
+                  المسؤول النشط:
+                </span>
+                <span className="font-black text-slate-700">الآدمن الحالي</span>
+              </div>
+
+              {/* Admin Logout Button */}
+              <button
+                onClick={handleAdminLogout}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-rose-200 bg-rose-50/30 hover:bg-rose-50 text-rose-700 text-xs font-black transition-all cursor-pointer hover:border-rose-300"
+              >
+                <LogOut className="w-3.5 h-3.5 text-rose-600" />
+                <span>تسجيل خروج الآدمن</span>
+              </button>
+            </div>
+          </aside>
+
+          {/* Left Workspace Content Area for chosen department */}
+          <div className="flex-1 min-w-0 w-full space-y-8">
 
         {/* COMPREHENSIVE FILTER WRAPPER (Universal for the chosen tab) */}
         {activeTab !== 'sync' && (
@@ -2644,7 +2970,7 @@ export default function App() {
                     <div className="p-12 text-center">
                       <Users className="w-12 h-12 text-slate-350 mx-auto mb-3" />
                       <p className="text-xs font-bold text-slate-600">لا يوجد موردين مطابقين للبحث حالياً</p>
-                      <button onClick={loadDefaultMockData} className="mt-2 text-amber-650 text-xs font-bold hover:underline cursor-pointer">
+                      <button onClick={loadDefaultMockData} className="mt-2 text-amber-600 text-xs font-bold hover:underline cursor-pointer">
                         تحميل عينات افتراضية
                       </button>
                     </div>
@@ -3125,7 +3451,7 @@ export default function App() {
                 onClick={() => setMerchantSubTab('all')}
                 className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${merchantSubTab === 'all' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700'}`}
               >
-                <Users className="w-4 h-4 text-amber-605" />
+                <Users className="w-4 h-4 text-amber-600" />
                 <span>سجل أرصدة وحسابات التجار العام</span>
               </button>
               <button
@@ -3138,7 +3464,7 @@ export default function App() {
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${merchantSubTab === 'ledger' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700'}`}
               >
-                <Lock className="w-4 h-4 text-amber-605" />
+                <Lock className="w-4 h-4 text-amber-600" />
                 <span>👤 الخزائن والميزانيات الخاصة لكل تاجر</span>
               </button>
               <button
@@ -3146,7 +3472,7 @@ export default function App() {
                 onClick={() => setMerchantSubTab('sales')}
                 className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${merchantSubTab === 'sales' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700'}`}
               >
-                <TrendingUp className="w-4 h-4 text-amber-605" />
+                <TrendingUp className="w-4 h-4 text-amber-600" />
                 <span>🛍️ نظام وفواتير البيع الكلي للتجار</span>
               </button>
             </div>
@@ -3165,7 +3491,7 @@ export default function App() {
                     {editingId && (
                       <button 
                         onClick={resetMerchantForm}
-                        className="p-1 px-2 bg-rose-50 text-rose-605 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer font-sans"
+                        className="p-1 px-2 bg-rose-50 text-rose-600 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer font-sans"
                       >
                         <X className="w-3.5 h-3.5" />
                         <span>إلغاء</span>
@@ -3252,7 +3578,7 @@ export default function App() {
                     <div className="p-12 text-center">
                       <TrendingUp className="w-12 h-12 text-slate-350 mx-auto mb-3" />
                       <p className="text-xs font-bold text-slate-600 font-sans">لا يوجد حركات أو تجار مطابقين للبحث حالياً</p>
-                      <button onClick={loadDefaultMockData} className="mt-2 text-amber-650 text-xs font-bold hover:underline cursor-pointer font-sans">
+                      <button onClick={loadDefaultMockData} className="mt-2 text-amber-600 text-xs font-bold hover:underline cursor-pointer font-sans">
                         تحميل عينات افتراضية
                       </button>
                     </div>
@@ -3636,7 +3962,7 @@ export default function App() {
                                       <td className="p-2 text-center">
                                         <button
                                           onClick={() => handleDeleteSale(s.id)}
-                                          className="p-1 text-rose-605 bg-rose-50 rounded hover:bg-rose-100 transition-colors pointer-events-auto cursor-pointer"
+                                          className="p-1 text-rose-600 bg-rose-50 rounded hover:bg-rose-100 transition-colors pointer-events-auto cursor-pointer"
                                           title="حذف الفاتورة"
                                         >
                                           <Trash2 className="w-3 h-3" />
@@ -3832,7 +4158,7 @@ export default function App() {
                 onClick={() => setFactorySubTab('sales')}
                 className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${factorySubTab === 'sales' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700'}`}
               >
-                <Scale className="w-4 h-4 text-amber-605" />
+                <Scale className="w-4 h-4 text-amber-600" />
                 <span>سجل مبيعات المصانع والتوريد الفني</span>
               </button>
               <button
@@ -3845,7 +4171,7 @@ export default function App() {
                 }}
                 className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${factorySubTab === 'ledger' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-50 hover:bg-slate-100 text-slate-700'}`}
               >
-                <Lock className="w-4 h-4 text-emerald-605" />
+                <Lock className="w-4 h-4 text-emerald-600" />
                 <span>👤 خزائن ميزانيات المصانع الخاصة والمستقلة</span>
               </button>
             </div>
@@ -4060,7 +4386,7 @@ export default function App() {
                               <th className="py-3.5 px-4 text-center">الإجراءات</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-150 font-bold text-slate-755">
+                          <tbody className="divide-y divide-slate-150 font-bold text-slate-700">
                             {filteredFactorySales.map((item, idx) => (
                               <tr key={item.id} className="hover:bg-slate-50 transition-colors">
                                 <td className="py-3 px-4 text-slate-400 font-mono text-[10px]">{idx + 1}</td>
@@ -4304,7 +4630,7 @@ export default function App() {
                           {/* Left side: Ledger of safe entries/deposits of selected factory */}
                           <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
                             <div className="bg-slate-50 px-5 py-4 border-b border-slate-150">
-                              <h4 className="font-extrabold text-xs sm:text-sm text-slate-800">📋 دفتر حركات القيود والتسويات لخزنة: <span className="text-indigo-650 font-black">{selectedLedgerFactory}</span></h4>
+                              <h4 className="font-extrabold text-xs sm:text-sm text-slate-800">📋 دفتر حركات القيود والتسويات لخزنة: <span className="text-indigo-600 font-black">{selectedLedgerFactory}</span></h4>
                             </div>
 
                             {stats.linkedTransactions.length === 0 ? (
@@ -4597,7 +4923,7 @@ export default function App() {
 
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-full p-3 bg-emerald-650 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-transform active:scale-98 cursor-pointer"
+                      className="w-full p-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-transform active:scale-98 cursor-pointer"
                     >
                       <Upload className="w-4 h-4 text-white" />
                       <span>استيراد وترميم من ملف إكسل</span>
@@ -4606,10 +4932,257 @@ export default function App() {
                 </div>
 
                 <div className="bg-slate-50 p-3 rounded-2xl border border-slate-150 text-[10px] text-slate-500 leading-relaxed mt-4">
-                  يقوم النظام ببناء 3 صفحات عمل منسقة <b>(سجل العمليات، سجل الموردين، سجل التجار)</b> وهي متوافقة تماماً مع أوفيس وجوجل شيتس.
+                  يقوم النظام ببناء 6 صفحات محاسبية عمل متكاملة <b>(العمليات، الموردين، التجار، الشركاء، مبيعات المصانع، الخزائن)</b> بالإضافة لصفحة تلقائية منفردة لذكاء حسابات كل عميل على حدة.
                 </div>
               </div>
 
+            </div>
+
+            {/* Real-time Connection Status Indicators & Individual Partner Worksheets */}
+            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-slate-150 pb-4 gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center border border-amber-500/10">
+                    <RefreshCw className={`w-5 h-5 text-amber-600 ${isAutoSyncing ? 'animate-spin' : ''}`} />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-sm text-slate-950">حالة الاتصال والخدمة السحابية التلقائية</h3>
+                    <p className="text-[10px] text-slate-500 mt-0.5">متابعة دقة الاتصال والمزامنة الذكية بدون تدخل يدوي</p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 self-start sm:self-center">
+                  <span className="text-[11px] font-bold text-slate-550">المزامنة التلقائية اللحظية:</span>
+                  {autoSyncStatus === 'syncing' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 text-amber-700 font-extrabold text-[10px] rounded-lg border border-amber-200/50 shadow-2xs">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                      جاري مزامنة التعديلات سحابياً...
+                    </span>
+                  )}
+                  {autoSyncStatus === 'success' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 font-extrabold text-[10px] rounded-lg border border-emerald-250/50 shadow-2xs">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      متصل ومحدث تلقائياً ومحفوظ آمن !
+                    </span>
+                  )}
+                  {autoSyncStatus === 'error' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-50 text-red-700 font-extrabold text-[10px] rounded-lg border border-red-200/50 shadow-2xs">
+                      <span className="w-2 h-2 rounded-full bg-red-500 animate-bounce" />
+                      فشل تحديث السحاب (تحقق من الاتصال)
+                    </span>
+                  )}
+                  {autoSyncStatus === 'idle' && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 text-slate-600 font-extrabold text-[10px] rounded-lg border border-slate-200">
+                      <span className="w-2 h-2 rounded-full bg-slate-400" />
+                      بانتظار ربط الحساب والجدول للبداية
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {autoSyncError && (
+                <div className="bg-red-50 border border-red-150 p-3 rounded-xl text-[11px] text-red-700 font-mono flex items-center gap-2">
+                  <span className="font-bold">تفاصيل الخطأ:</span>
+                  <span>{autoSyncError}</span>
+                </div>
+              )}
+
+              {/* Individual Account Sheets Board */}
+              <div>
+                <div className="mb-4">
+                  <h4 className="text-xs font-black text-slate-800">حسابات الشركاء والعملاء المستقلة (صفحات أوراق مخصصة لكل اسم)</h4>
+                  <p className="text-[10px] text-slate-550 mt-0.5 font-semibold">يقوم محرك العمل المطور ببناء فروع أوراق كاملة لكل عميل ومورد وتاجر ومصنع على حدى لعرضها أون لاين أو تحميلها مستقلة تفصيلياً</p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Card for Clients */}
+                  <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <span className="font-black text-xs text-rose-700 flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5 text-rose-600" />
+                        <span>كشوفات حساب العملاء المخصصين ({
+                          Array.from(new Set(purchases.map(p => p.clientName.trim()).filter(Boolean))).length
+                        })</span>
+                      </span>
+                    </div>
+                    {Array.from(new Set(purchases.map(p => p.clientName.trim()).filter(Boolean))).length === 0 ? (
+                      <p className="text-[10px] text-slate-450 italic py-2 text-center">لا توجد سجلات شراء لحساب عملاء حالياً.</p>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                        {Array.from(new Set(purchases.map(p => p.clientName.trim()).filter(Boolean))).map(cName => (
+                          <div key={cName as string} className="flex items-center justify-between bg-white p-2 rounded-xl border border-slate-150 text-[11px]">
+                            <span className="font-extrabold text-slate-800">{cName as string}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleExportPartnerExcel(cName as string, 'client')}
+                                className="p-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[9px] font-black transition-all cursor-pointer"
+                                title="تحميل شيت إكسل منفصل"
+                              >
+                                تحميل إكسل 📥
+                              </button>
+                              {spreadsheetId ? (
+                                <a
+                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                                  title="عرض شيت جوجل أون لاين"
+                                >
+                                  <span>جوجل شيت أون لاين</span>
+                                  <ExternalLink className="w-2.5 h-2.5 text-amber-700" />
+                                </a>
+                              ) : (
+                                <span className="text-[8px] text-slate-400">اربط جوجل للاستعراض</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card for Suppliers */}
+                  <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 space-y-3">
+                    <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
+                      <span className="font-black text-xs text-indigo-700 flex items-center gap-1">
+                        <UserPlus className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>كشوف حساب الموردين الممولين ({
+                          Array.from(new Set(suppliers.map(s => s.supplierName.trim()).filter(Boolean))).length
+                        })</span>
+                      </span>
+                    </div>
+                    {Array.from(new Set(suppliers.map(s => s.supplierName.trim()).filter(Boolean))).length === 0 ? (
+                      <p className="text-[10px] text-slate-450 italic py-2 text-center">لا توجد حسابات للموردين حالياً.</p>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                        {Array.from(new Set(suppliers.map(s => s.supplierName.trim()).filter(Boolean))).map(sName => (
+                          <div key={sName as string} className="flex items-center justify-between bg-white p-2 rounded-xl border border-slate-150 text-[11px]">
+                            <span className="font-extrabold text-slate-800">{sName as string}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleExportPartnerExcel(sName as string, 'supplier')}
+                                className="p-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[9px] font-black transition-all cursor-pointer"
+                              >
+                                تحميل إكسل 📥
+                              </button>
+                              {spreadsheetId ? (
+                                <a
+                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                                >
+                                  <span>جوجل شيت أون لاين</span>
+                                  <ExternalLink className="w-2.5 h-2.5 text-amber-700" />
+                                </a>
+                              ) : (
+                                <span className="text-[8px] text-slate-400">اربط جوجل للاستعراض</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card for Merchants */}
+                  <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 space-y-3">
+                    <div className="flex items-center justify-between border-b border-amber-100 pb-2">
+                      <span className="font-black text-xs text-amber-700 flex items-center gap-1">
+                        <TrendingUp className="w-3.5 h-3.5 text-amber-600" />
+                        <span>كشوف وحسابات مبيعات التجار في الصاغة ({
+                          Array.from(new Set(merchants.map(m => m.merchantName.trim()).filter(Boolean))).length
+                        })</span>
+                      </span>
+                    </div>
+                    {Array.from(new Set(merchants.map(m => m.merchantName.trim()).filter(Boolean))).length === 0 ? (
+                      <p className="text-[10px] text-slate-450 italic py-2 text-center">لا توجد حسابات للتجار حالياً.</p>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                        {Array.from(new Set(merchants.map(m => m.merchantName.trim()).filter(Boolean))).map(mName => (
+                          <div key={mName as string} className="flex items-center justify-between bg-white p-2 rounded-xl border border-slate-150 text-[11px]">
+                            <span className="font-extrabold text-slate-800">{mName as string}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleExportPartnerExcel(mName as string, 'merchant')}
+                                className="p-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[9px] font-black transition-all cursor-pointer"
+                              >
+                                تحميل إكسل 📥
+                              </button>
+                              {spreadsheetId ? (
+                                <a
+                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                                >
+                                  <span>جوجل شيت أون لاين</span>
+                                  <ExternalLink className="w-2.5 h-2.5 text-amber-700" />
+                                </a>
+                              ) : (
+                                <span className="text-[8px] text-slate-400">اربط جوجل للاستعراض</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card for Factories */}
+                  <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <span className="font-black text-xs text-slate-700 flex items-center gap-1">
+                        <Factory className="w-3.5 h-3.5 text-slate-600" />
+                        <span>كشوف مصانع السبائك وعقود الخزائن ({
+                          Array.from(new Set([
+                            ...factorySales.map(fs => fs.factoryName.trim()),
+                            ...factoryTransactions.map(ft => ft.factoryName.trim())
+                          ].filter(Boolean))).length
+                        })</span>
+                      </span>
+                    </div>
+                    {Array.from(new Set([
+                      ...factorySales.map(fs => fs.factoryName.trim()),
+                      ...factoryTransactions.map(ft => ft.factoryName.trim())
+                    ].filter(Boolean))).length === 0 ? (
+                      <p className="text-[10px] text-slate-450 italic py-2 text-center">لا توجد حسابات للمصانع والمسحوبات.</p>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
+                        {Array.from(new Set([
+                          ...factorySales.map(fs => fs.factoryName.trim()),
+                          ...factoryTransactions.map(ft => ft.factoryName.trim())
+                        ].filter(Boolean))).map(fName => (
+                          <div key={fName as string} className="flex items-center justify-between bg-white p-2 rounded-xl border border-slate-150 text-[11px]">
+                            <span className="font-extrabold text-slate-800">{fName as string}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleExportPartnerExcel(fName as string, 'factory')}
+                                className="p-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-[9px] font-black transition-all cursor-pointer"
+                              >
+                                تحميل إكسل 📥
+                              </button>
+                              {spreadsheetId ? (
+                                <a
+                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"
+                                >
+                                  <span>جوجل شيت أون لاين</span>
+                                  <ExternalLink className="w-2.5 h-2.5 text-amber-700" />
+                                </a>
+                              ) : (
+                                <span className="text-[8px] text-slate-400">اربط جوجل للاستعراض</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Middle Section: Database Control (Reset database & Generate Fake Data for all departments) */}
@@ -4650,8 +5223,8 @@ export default function App() {
                 <div className="bg-white p-5 rounded-2xl border border-red-200 hover:border-red-400 transition-all shadow-2xs flex flex-col justify-between">
                   <div>
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="p-2 rounded-xl bg-red-50 text-red-650 border border-red-200">
-                        <Trash2 className="w-4.5 h-4.5 text-red-650" />
+                      <span className="p-2 rounded-xl bg-red-50 text-red-600 border border-red-200">
+                        <Trash2 className="w-4.5 h-4.5 text-red-600" />
                       </span>
                       <h4 className="font-extrabold text-xs sm:text-sm text-red-700">تصفير ومحو سجلات الدفتر كلياً (مسح عام)</h4>
                     </div>
@@ -4704,6 +5277,8 @@ export default function App() {
           </div>
         )}
 
+          </div>
+        </div>
       </main>
 
       {/* FOOTER */}
@@ -4718,10 +5293,10 @@ export default function App() {
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden animate-scale-up">
             <div className="p-6 pb-2 flex items-start gap-4">
               <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                confirmModal.type === 'danger' ? 'bg-red-50 text-red-650 border border-red-200' :
-                confirmModal.type === 'success' ? 'bg-emerald-50 text-emerald-650 border border-emerald-200' :
-                confirmModal.type === 'info' ? 'bg-blue-50 text-blue-650 border border-blue-200' :
-                'bg-amber-50 text-amber-650 border border-amber-200'
+                confirmModal.type === 'danger' ? 'bg-red-50 text-red-600 border border-red-200' :
+                confirmModal.type === 'success' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' :
+                confirmModal.type === 'info' ? 'bg-blue-50 text-blue-600 border border-blue-200' :
+                'bg-amber-50 text-amber-600 border border-amber-200'
               }`}>
                 {confirmModal.type === 'danger' ? (
                   <Trash2 className="w-6 h-6 text-red-600" />

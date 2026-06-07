@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
-import { PurchaseItem, SupplierItem, MerchantItem } from './types';
+import { PurchaseItem, SupplierItem, MerchantItem, SaleItem, FactorySaleItem, FactoryTransactionItem } from './types';
 
 // Initialize Firebase App for Google Authentication (reusing workspace configuration)
 const app = initializeApp(firebaseConfig);
@@ -148,16 +148,19 @@ export const clearRanges = async (token: string, spreadsheetId: string) => {
 };
 
 /**
- * Push app state to Google Sheets
+ * Push app state to Google Sheets including dedicated, separate sheets for each partner/client
  */
-export const pushToGoogleSheets = async (
+export const pushAllClientsToGoogleSheets = async (
   token: string,
   spreadsheetId: string,
   purchases: PurchaseItem[],
   suppliers: SupplierItem[],
-  merchants: MerchantItem[]
+  merchants: MerchantItem[],
+  sales: SaleItem[],
+  factorySales: FactorySaleItem[],
+  factoryTransactions: FactoryTransactionItem[]
 ) => {
-  // 1. Prepare Purchases data
+  // 1. Prepare Core Purchases sheet values
   const purchasesValues = [
     [
       'المعرف',
@@ -172,7 +175,8 @@ export const pushToGoogleSheets = async (
       'المدفوع (ج.م)',
       'الخصم (ج.م)',
       'الباقي (ج.م)',
-      'الحالة'
+      'الحالة',
+      'اسم المورد المرتبط'
     ],
     ...purchases.map(p => [
       p.id,
@@ -187,11 +191,12 @@ export const pushToGoogleSheets = async (
       p.paidAmount,
       p.discount,
       p.remaining,
-      p.status
+      p.status,
+      p.supplierName || ''
     ])
   ];
 
-  // 2. Prepare Suppliers data
+  // 2. Prepare Core Suppliers sheet values
   const suppliersValues = [
     ['المعرف', 'التاريخ', 'اسم المورد', 'القيمة والمديونية (ج.م)', 'الوزن المشغول (جرام)'],
     ...suppliers.map(s => [
@@ -203,7 +208,7 @@ export const pushToGoogleSheets = async (
     ])
   ];
 
-  // 3. Prepare Merchants data
+  // 3. Prepare Core Merchants sheet values
   const merchantsValues = [
     ['المعرف', 'التاريخ', 'اسم التاجر', 'القيمة والمديونية (ج.م)', 'الوزن المشغول (جرام)'],
     ...merchants.map(m => [
@@ -215,50 +220,337 @@ export const pushToGoogleSheets = async (
     ])
   ];
 
-  // Force sheet structure (creation if missing sheet sheets list)
-  // To avoid crash, let's post values. To make sure tabs exist, we can fetch metadata first.
+  // 4. Prepare Core Sales sheet values
+  const salesValues = [
+    [
+      'المعرف', 
+      'التاريخ', 
+      'اسم التاجر', 
+      'الوزن المباع (جرام)', 
+      'العيار', 
+      'سعر الجرام (ج.م)', 
+      'إجمالي المبيعات (ج.م)', 
+      'النقدية المستلمة (ج.م)', 
+      'وزن الذهب المستلم (جرام)', 
+      'المتبقي المالي (ج.م)', 
+      'ملاحظات'
+    ],
+    ...sales.map(s => [
+      s.id,
+      s.date,
+      s.merchantName,
+      s.weight,
+      s.carat,
+      s.pricePerGram,
+      s.totalPrice,
+      s.receivedCash,
+      s.receivedGold,
+      s.remainingCash,
+      s.notes || ''
+    ])
+  ];
+
+  // 5. Prepare Core Factory Sales sheet values
+  const factorySalesValues = [
+    [
+      'المعرف', 
+      'التاريخ', 
+      'اسم المصنع', 
+      'الوزن (جرام)', 
+      'العيار بالسهم', 
+      'الذهب الصافي (عيار 1000)', 
+      'سعر الجرام (ج.م)', 
+      'إجمالي المبيعات (ج.م)', 
+      'ملاحظات'
+    ],
+    ...factorySales.map(fs => [
+      fs.id,
+      fs.date,
+      fs.factoryName,
+      fs.weight,
+      fs.caliberShare,
+      fs.fineGoldWeight,
+      fs.pricePerGram,
+      fs.totalPrice,
+      fs.notes || ''
+    ])
+  ];
+
+  // 6. Prepare Core Factory Safe transactions values
+  const factoryTransactionsValues = [
+    ['المعرف', 'التاريخ', 'اسم المصنع', 'نوع حركة الخزنة', 'النقدية المسددة ج.م', 'الذهب الصافي المسترد جرام', 'ملاحظات'],
+    ...factoryTransactions.map(ft => [
+      ft.id,
+      ft.date,
+      ft.factoryName,
+      ft.type,
+      ft.amountCash,
+      ft.amountGoldFine,
+      ft.notes || ''
+    ])
+  ];
+
+  // Helper to format tab name cleanly (Google Sheet tab title limit is 31 chars)
+  const cleanTabTitle = (prefix: string, rawName: string): string => {
+    const clean = rawName.replace(/[*?:/\\\[\]]/g, '').trim();
+    return `${prefix} - ${clean}`.slice(0, 30);
+  };
+
+  // Generate unique list of partners in the current state
+  const uniqueSuppliers = Array.from(new Set(suppliers.map(s => s.supplierName.trim()).filter(Boolean)));
+  const uniqueMerchants = Array.from(new Set(merchants.map(m => m.merchantName.trim()).filter(Boolean)));
+  const uniqueFactories = Array.from(new Set([
+    ...factorySales.map(fs => fs.factoryName.trim()),
+    ...factoryTransactions.map(ft => ft.factoryName.trim())
+  ].filter(Boolean)));
+  const uniqueClients = Array.from(new Set(purchases.map(p => p.clientName.trim()).filter(Boolean)));
+
+  // The 6 main dashboard sheets
+  const baseTabs = [
+    'سجل العمليات',
+    'سجل الموردين',
+    'سجل التجار',
+    'سجل المبيعات',
+    'مبيعات المصانع',
+    'حركات خزائن المصانع'
+  ];
+
+  const requiredTabs = [...baseTabs];
+  const customSheetsData: { [title: string]: any[][] } = {};
+
+  // Build Supplier custom sheets
+  uniqueSuppliers.forEach(sName => {
+    const title = cleanTabTitle('مورد', sName);
+    requiredTabs.push(title);
+
+    const sDeposits = suppliers.filter(s => s.supplierName.trim() === sName);
+    const sPurchases = purchases.filter(p => p.supplierName?.trim() === sName);
+
+    const dataRows: any[][] = [
+      [`كشف حساب تفصيلي للمورد: ${sName}`],
+      [],
+      ['التاريخ', 'نوع العملية', 'القيمة المالية المسلمة (ج.م)', 'الوزن المشغول/الذهب المورد (جرام)', 'التفاصيل']
+    ];
+
+    sDeposits.forEach(d => {
+      dataRows.push([d.date, 'إيداع نقدي / توريد ذهب خام من المورد', d.value, d.weight, 'إيداع رصيد بالدفتر']);
+    });
+    sPurchases.forEach(p => {
+      dataRows.push([p.date, `تمويل شراء لعميل: ${p.clientName}`, -(p.paidAmount + p.assayFee), p.weight, `شراء عيار ${p.carat} بسعر ${p.pricePerGram}`]);
+    });
+
+    const chronData = dataRows.slice(3).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
+    const totalReceivedCash = sDeposits.reduce((sum, d) => sum + d.value, 0);
+    const totalSpentCash = sPurchases.reduce((sum, p) => sum + p.paidAmount + p.assayFee, 0);
+    const totalGoldBalance = sDeposits.reduce((sum, d) => sum + d.weight, 0) + sPurchases.reduce((sum, p) => sum + p.weight, 0);
+
+    customSheetsData[title] = [
+      ...dataRows.slice(0, 3),
+      ...chronData,
+      [],
+      ['إجمالي الإيداعات النقدية:', totalReceivedCash, 'ج.م'],
+      ['إجمالي المسحوبات النقدية:', totalSpentCash, 'ج.م'],
+      ['صافي الرصيد المالي المتبقي بميزانية المورد:', totalReceivedCash - totalSpentCash, 'ج.م'],
+      ['إجمالي رصيد الذهب المتراكم عهدة المورد:', totalGoldBalance, 'جرام مشغولات/خام']
+    ];
+  });
+
+  // Build Merchant custom sheets
+  uniqueMerchants.forEach(mName => {
+    const title = cleanTabTitle('تاجر', mName);
+    requiredTabs.push(title);
+
+    const mGeneral = merchants.filter(m => m.merchantName.trim().toLowerCase() === mName.toLowerCase());
+    const mSales = sales.filter(s => s.merchantName.trim().toLowerCase() === mName.toLowerCase());
+
+    const dataRows: any[][] = [
+      [`كشف حساب تفصيلي للتاجر: ${mName}`],
+      [],
+      ['التاريخ', 'نوع العملية', 'المبلغ المالي ج.م', 'الوزن المشغول المباع (جرام)', 'الذهب الكسر/السداد المسترد (جرام)', 'تفاصيل']
+    ];
+
+    mGeneral.forEach(g => {
+      dataRows.push([g.date, 'إيداع دفعات بالخزينة كاش', g.value, 0, g.weight, 'رصيد إضافي مسدد']);
+    });
+    mSales.forEach(s => {
+      dataRows.push([s.date, 'شراء ذهب منا (فاتورة بيع)', -s.totalPrice, s.weight, 0, `سعر ${s.pricePerGram}، عيار ${s.carat}، سدد ${s.receivedCash} ج.م`]);
+      if (s.receivedCash > 0) {
+        dataRows.push([s.date, 'دفعة سداد نقدي للمبيعات', s.receivedCash, 0, 0, 'مسدد نقداً للفاتورة']);
+      }
+      if (s.receivedGold > 0) {
+        dataRows.push([s.date, 'تسوية سداد بذهب كسر ومسبوكات', 0, 0, s.receivedGold, 'مسدد بذهب لكسر الفاتورة']);
+      }
+    });
+
+    const chronData = dataRows.slice(3).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
+    const totalGeneralCash = mGeneral.reduce((sum, e) => sum + e.value, 0);
+    const totalGeneralGold = mGeneral.reduce((sum, e) => sum + e.weight, 0);
+    const totalSoldGold = mSales.reduce((sum, s) => sum + s.weight, 0);
+    const totalReceivedGoldFromSales = mSales.reduce((sum, s) => sum + s.receivedGold, 0);
+    const totalSoldValue = mSales.reduce((sum, s) => sum + s.totalPrice, 0);
+    const totalReceivedCashFromSales = mSales.reduce((sum, s) => sum + s.receivedCash, 0);
+    const netCashDebt = totalSoldValue - (totalReceivedCashFromSales + totalGeneralCash);
+    const netGoldDebt = totalSoldGold - (totalReceivedGoldFromSales + totalGeneralGold);
+
+    customSheetsData[title] = [
+      ...dataRows.slice(0, 3),
+      ...chronData,
+      [],
+      ['إجمالي قيمة المبيعات للتاجر:', totalSoldValue, 'ج.م'],
+      ['إجمالي المقبوضات النقدية المسددة:', totalReceivedCashFromSales + totalGeneralCash, 'ج.م'],
+      ['ميزان المديونية النقدية المتبقية (مطلوب منه):', netCashDebt, 'ج.م'],
+      ['إجمالي وزن الذهب المباع له:', totalSoldGold, 'جرام'],
+      ['إجمالي وزن كسر الذهب المسدد منه:', totalReceivedGoldFromSales + totalGeneralGold, 'جرام'],
+      ['ميزان مديونية الذهب المتبقية (مطلوب منه وزن):', netGoldDebt, 'جرام']
+    ];
+  });
+
+  // Build Factory custom sheets
+  uniqueFactories.forEach(fName => {
+    const title = cleanTabTitle('مصنع', fName);
+    requiredTabs.push(title);
+
+    const fSales = factorySales.filter(fs => fs.factoryName.trim().toLowerCase() === fName.toLowerCase());
+    const fTransactions = factoryTransactions.filter(ft => ft.factoryName.trim().toLowerCase() === fName.toLowerCase());
+
+    const dataRows: any[][] = [
+      [`كشف حساب تفصيلي للمصنع: ${fName}`],
+      [],
+      ['التاريخ', 'نوع الحركة', 'المبلغ المالي ج.م', 'الذهب المورد الصافي (جرام) عيار 1000', 'ملاحظات/تفاصيل']
+    ];
+
+    fSales.forEach(fs => {
+      dataRows.push([fs.date, 'فاتورة بيع للمصنع (تصدير ذهب غفل)', -fs.totalPrice, fs.fineGoldWeight, `وزن ${fs.weight} جرام، عيار سهم ${fs.caliberShare} بسعر ${fs.pricePerGram}`]);
+    });
+    fTransactions.forEach(ft => {
+      dataRows.push([ft.date, ft.type, ft.amountCash, ft.amountGoldFine, ft.notes || 'تسوية بحركة خزنة']);
+    });
+
+    const chronData = dataRows.slice(3).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
+    const totalSoldValue = fSales.reduce((sum, fs) => sum + fs.totalPrice, 0);
+    const totalFineGoldWeight = fSales.reduce((sum, fs) => sum + fs.fineGoldWeight, 0);
+    const totalReceivedCash = fTransactions.filter(t => t.type === 'استلام كاش').reduce((sum, t) => sum + t.amountCash, 0);
+    const totalReceivedGoldFine = fTransactions.filter(t => t.type === 'استلام ذهب صافي').reduce((sum, t) => sum + t.amountGoldFine, 0);
+    const totalStartingBalanceCash = fTransactions.filter(t => t.type === 'رصيد أول المدة').reduce((sum, t) => sum + t.amountCash, 0);
+    const totalStartingBalanceGoldFine = fTransactions.filter(t => t.type === 'رصيد أول المدة').reduce((sum, t) => sum + t.amountGoldFine, 0);
+    const netCashDebt = totalSoldValue - (totalReceivedCash + totalStartingBalanceCash);
+    const netGoldDebt = totalFineGoldWeight - (totalReceivedGoldFine + totalStartingBalanceGoldFine);
+
+    customSheetsData[title] = [
+      ...dataRows.slice(0, 3),
+      ...chronData,
+      [],
+      ['إجمالي قيمة مبيعات المصنع:', totalSoldValue, 'ج.م'],
+      ['إجمالي المقبوضات النقدية والبداية المسددة:', totalReceivedCash + totalStartingBalanceCash, 'ج.م'],
+      ['صافي مديونيتنا النقدية طرف المصنع (مستحق لنا):', netCashDebt, 'ج.م'],
+      ['إجمالي وزن الذهب الصافي المسلم للمصنع:', totalFineGoldWeight, 'جرام صافي عيار 1000'],
+      ['إجمالي وزن الذهب الصافي المسترد والبداية:', totalReceivedGoldFine + totalStartingBalanceGoldFine, 'جرام صافي عيار 1000'],
+      ['صافي عهدة الذهب الصافي المتبقية المطلوب سدادها:', netGoldDebt, 'جرام صافي عيار 1000']
+    ];
+  });
+
+  // Build Client custom sheets
+  uniqueClients.forEach(cName => {
+    const title = cleanTabTitle('عميل', cName);
+    requiredTabs.push(title);
+
+    const cPurchases = purchases.filter(p => p.clientName.trim() === cName);
+
+    const dataRows: any[][] = [
+      [`كشف مشتريات الذهب اليومية للعميل: ${cName}`],
+      [],
+      ['التاريخ', 'الوزن (جرام)', 'العيار', 'سعر الجرام ج.م', 'قيمة الإجمالي ج.م', 'المدفوع ج.م', 'المتبقي ج.م', 'الحالة']
+    ];
+
+    cPurchases.forEach(p => {
+      dataRows.push([p.date, p.weight, p.carat, p.pricePerGram, p.totalPrice, p.paidAmount, p.remaining, p.status]);
+    });
+
+    const chronData = dataRows.slice(3).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
+    const totalWeight = cPurchases.reduce((sum, p) => sum + p.weight, 0);
+    const totalCost = cPurchases.reduce((sum, p) => sum + p.totalPrice, 0);
+    const totalPaid = cPurchases.reduce((sum, p) => sum + p.paidAmount, 0);
+    const totalRemaining = cPurchases.reduce((sum, p) => sum + p.remaining, 0);
+
+    customSheetsData[title] = [
+      ...dataRows.slice(0, 3),
+      ...chronData,
+      [],
+      ['إجمالي الوزن المشترى:', totalWeight, 'جرام'],
+      ['إجمالي القيمة الحسابية:', totalCost, 'ج.م'],
+      ['إجمالي المبالغ المسددة:', totalPaid, 'ج.م'],
+      ['إجمالي المديونية المتبقية بذمته:', totalRemaining, 'ج.م']
+    ];
+  });
+
+  // 1. Fetch spreadsheet metadata
   const metaRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`, {
     headers: { Authorization: `Bearer ${token}` }
   });
-  
+
   if (!metaRes.ok) {
-    throw new Error('Spreadsheet not found or access denied.');
+    throw new Error('Spreadsheet not found or access denied in Google Drive.');
   }
 
   const metaData = await metaRes.json();
   const existingTitles = (metaData.sheets || []).map((s: any) => s.properties.title);
 
-  // If missing worksheets, add them
-  const sheetsToAdd = [];
-  if (!existingTitles.includes('سجل العمليات')) sheetsToAdd.push('سجل العمليات');
-  if (!existingTitles.includes('سجل الموردين')) sheetsToAdd.push('سجل الموردين');
-  if (!existingTitles.includes('سجل التجار')) sheetsToAdd.push('سجل التجار');
+  // 2. Add missing worksheets
+  const missingTabs = requiredTabs.filter(t => !existingTitles.includes(t));
 
-  if (sheetsToAdd.length > 0) {
-    await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+  if (missingTabs.length > 0) {
+    const addSheetsRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        requests: sheetsToAdd.map(title => ({
+        requests: missingTabs.map(title => ({
           addSheet: { properties: { title } }
         }))
       })
     });
+    if (!addSheetsRes.ok) {
+      console.warn('Could not add some individual sheets in batchUpdate:', await addSheetsRes.text());
+    }
   }
 
-  // Clear existing ranges to avoid remaining old data
-  await clearRanges(token, spreadsheetId);
+  // 3. Clear all active ranges to prevent residual old rows
+  for (const tab of requiredTabs) {
+    try {
+      await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(tab + '!A1:Z5000')}:clear`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+    } catch (e) {
+      console.warn('Could not clear tab', tab, e);
+    }
+  }
 
-  // Push datasets
-  const batchData = [
+  // 4. Assemble values content
+  const batchData: Array<{ range: string; values: any[][] }> = [
     { range: 'سجل العمليات!A1', values: purchasesValues },
     { range: 'سجل الموردين!A1', values: suppliersValues },
-    { range: 'سجل التجار!A1', values: merchantsValues }
+    { range: 'سجل التجار!A1', values: merchantsValues },
+    { range: 'سجل المبيعات!A1', values: salesValues },
+    { range: 'مبيعات المصانع!A1', values: factorySalesValues },
+    { range: 'حركات خزائن المصانع!A1', values: factoryTransactionsValues }
   ];
 
+  // Add individual sheets content
+  Object.keys(customSheetsData).forEach(tabTitle => {
+    batchData.push({
+      range: `${tabTitle}!A1`,
+      values: customSheetsData[tabTitle]
+    });
+  });
+
+  // 5. Write data in batch
   const uploadRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`, {
     method: 'POST',
     headers: {
@@ -278,6 +570,29 @@ export const pushToGoogleSheets = async (
 };
 
 /**
+ * Standard compatibility wrapper for pushToGoogleSheets calling the full sync engine
+ */
+export const pushToGoogleSheets = async (
+  token: string,
+  spreadsheetId: string,
+  purchases: PurchaseItem[],
+  suppliers: SupplierItem[],
+  merchants: MerchantItem[]
+) => {
+  // Gracefully fallback sales, factorySales, and factoryTransactions to empty if not supplied
+  await pushAllClientsToGoogleSheets(
+    token,
+    spreadsheetId,
+    purchases,
+    suppliers,
+    merchants,
+    [], // empty sales
+    [], // empty factory sales
+    []  // empty factory transactions
+  );
+};
+
+/**
  * Fetch and parse data from Google Sheets to sync back into the app
  */
 export const pullFromGoogleSheets = async (
@@ -287,6 +602,9 @@ export const pullFromGoogleSheets = async (
   purchases: PurchaseItem[];
   suppliers: SupplierItem[];
   merchants: MerchantItem[];
+  sales: SaleItem[];
+  factorySales: FactorySaleItem[];
+  factoryTransactions: FactoryTransactionItem[];
 }> => {
   // First, fetch sheet metadata to know which worksheets are present
   const metaRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`, {
@@ -321,18 +639,19 @@ export const pullFromGoogleSheets = async (
     else if (existingTitles.includes('سجل صاغة التجار')) merchantsTitle = 'سجل صاغة التجار';
   }
 
-  const ranges = [
-    `${purchasesTitle}!A1:Z1000`,
-    `${suppliersTitle}!A1:Z1000`,
-    `${merchantsTitle}!A1:Z1000`
-  ];
+  const rangesToFetch: string[] = [];
+  if (existingTitles.includes(purchasesTitle)) rangesToFetch.push(`${purchasesTitle}!A1:Z2000`);
+  if (existingTitles.includes(suppliersTitle)) rangesToFetch.push(`${suppliersTitle}!A1:Z2000`);
+  if (existingTitles.includes(merchantsTitle)) rangesToFetch.push(`${merchantsTitle}!A1:Z2000`);
+  if (existingTitles.includes('سجل المبيعات')) rangesToFetch.push('سجل المبيعات!A1:Z2000');
+  if (existingTitles.includes('مبيعات المصانع')) rangesToFetch.push('مبيعات المصانع!A1:Z2000');
+  if (existingTitles.includes('حركات خزائن المصانع')) rangesToFetch.push('حركات خزائن المصانع!A1:Z2000');
+
+  let batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?ranges=${rangesToFetch.map(encodeURIComponent).join('&ranges=')}`;
   
-  const res = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?ranges=${ranges.map(encodeURIComponent).join('&ranges=')}`,
-    {
-      headers: { Authorization: `Bearer ${token}` }
-    }
-  );
+  const res = await fetch(batchGetUrl, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
 
   if (!res.ok) {
     const errText = await res.text();
@@ -342,9 +661,18 @@ export const pullFromGoogleSheets = async (
   const data = await res.json();
   const valueRanges = data.valueRanges || [];
 
-  const purchasesVal = valueRanges[0]?.values || [];
-  const suppliersVal = valueRanges[1]?.values || [];
-  const merchantsVal = valueRanges[2]?.values || [];
+  // Map returned valueRanges to correct datasets based on labels
+  const getValuesForRange = (label: string): any[][] => {
+    const matched = valueRanges.find((vr: any) => vr.range && vr.range.includes(label));
+    return matched ? (matched.values || []) : [];
+  };
+
+  const purchasesVal = getValuesForRange(purchasesTitle);
+  const suppliersVal = getValuesForRange(suppliersTitle);
+  const merchantsVal = getValuesForRange(merchantsTitle);
+  const salesVal = getValuesForRange('سجل المبيعات');
+  const factorySalesVal = getValuesForRange('مبيعات المصانع');
+  const factoryTransactionsVal = getValuesForRange('حركات خزائن المصانع');
 
   // Parse purchases
   const parsedPurchases: PurchaseItem[] = [];
@@ -365,7 +693,8 @@ export const pullFromGoogleSheets = async (
           paidAmount: parseFloat(row[9]) || 0,
           discount: parseFloat(row[10]) || 0,
           remaining: parseFloat(row[11]) || 0,
-          status: row[12] || 'مكتمل'
+          status: row[12] || 'مكتمل',
+          supplierName: row[13] || ''
         });
       }
     });
@@ -405,9 +734,81 @@ export const pullFromGoogleSheets = async (
     });
   }
 
+  // Parse sales
+  const parsedSales: SaleItem[] = [];
+  if (salesVal.length > 1) {
+    const rows = salesVal.slice(1);
+    rows.forEach((row: any) => {
+      if (row[1] || row[2]) {
+        parsedSales.push({
+          id: row[0] || String(Date.now() + Math.random()),
+          date: row[1] || new Date().toISOString().split('T')[0],
+          merchantName: row[2] || '',
+          weight: parseFloat(row[3]) || 0,
+          carat: row[4] || '21',
+          pricePerGram: parseFloat(row[5]) || 0,
+          totalPrice: parseFloat(row[6]) || 0,
+          receivedCash: parseFloat(row[7]) || 0,
+          receivedGold: parseFloat(row[8]) || 0,
+          remainingCash: parseFloat(row[9]) || 0,
+          remainingGold: 0,
+          notes: row[10] || ''
+        });
+      }
+    });
+  }
+
+  // Parse factory sales
+  const parsedFactorySales: FactorySaleItem[] = [];
+  if (factorySalesVal.length > 1) {
+    const rows = factorySalesVal.slice(1);
+    rows.forEach((row: any) => {
+      if (row[1] || row[2]) {
+        parsedFactorySales.push({
+          id: row[0] || String(Date.now() + Math.random()),
+          date: row[1] || new Date().toISOString().split('T')[0],
+          factoryName: row[2] || '',
+          weight: parseFloat(row[3]) || 0,
+          caliberShare: parseFloat(row[4]) || 0,
+          fineGoldWeight: parseFloat(row[5]) || 0,
+          pricePerGram: parseFloat(row[6]) || 0,
+          totalPrice: parseFloat(row[7]) || 0,
+          notes: row[8] || ''
+        });
+      }
+    });
+  }
+
+  // Parse factory transactions
+  const parsedFactoryTransactions: FactoryTransactionItem[] = [];
+  if (factoryTransactionsVal.length > 1) {
+    const rows = factoryTransactionsVal.slice(1);
+    rows.forEach((row: any) => {
+      if (row[1] || row[2]) {
+        let rawType = row[3] || 'استلام كاش';
+        let parsedType: 'استلام كاش' | 'استلام ذهب صافي' | 'رصيد أول المدة' = 'استلام كاش';
+        if (rawType === 'استلام ذهب صافي') parsedType = 'استلام ذهب صافي';
+        else if (rawType === 'رصيد أول المدة') parsedType = 'رصيد أول المدة';
+
+        parsedFactoryTransactions.push({
+          id: row[0] || String(Date.now() + Math.random()),
+          date: row[1] || new Date().toISOString().split('T')[0],
+          factoryName: row[2] || '',
+          type: parsedType,
+          amountCash: parseFloat(row[4]) || 0,
+          amountGoldFine: parseFloat(row[5]) || 0,
+          notes: row[6] || ''
+        });
+      }
+    });
+  }
+
   return {
     purchases: parsedPurchases,
     suppliers: parsedSuppliers,
-    merchants: parsedMerchants
+    merchants: parsedMerchants,
+    sales: parsedSales,
+    factorySales: parsedFactorySales,
+    factoryTransactions: parsedFactoryTransactions
   };
 };
