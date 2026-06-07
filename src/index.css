@@ -1,0 +1,33 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --color-gold-50: #fefcf0;
+  --color-gold-100: #fdf6cc;
+  --color-gold-500: #d4af37;
+  --color-gold-600: #b89324;
+  --color-gold-700: #937216;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #fcfbfa;
+}
+
+/* Custom scrollbars for a clean financial spreadsheet look */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+::-webkit-scrollbar-thumb {
+  background: #d4af37;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b89324;
+}
+
