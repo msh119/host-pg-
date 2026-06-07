@@ -46,7 +46,8 @@ import {
   createSpreadsheet,
   pushToGoogleSheets,
   pushAllClientsToGoogleSheets,
-  pullFromGoogleSheets
+  pullFromGoogleSheets,
+  fetchSpreadsheetWorksheets
 } from './googleSheetsService';
 
 // Initial data to make the experience immediately rich
@@ -452,6 +453,44 @@ export default function App() {
     return localStorage.getItem('google_sheets_spreadsheet_id') || '';
   });
   const [userSheetsList, setUserSheetsList] = useState<Array<{ id: string; name: string }>>([]);
+  const [worksheetsList, setWorksheetsList] = useState<Array<{ title: string; sheetId: number }>>([]);
+
+  const loadWorksheetsGids = async (idOfSpreadsheet?: string) => {
+    const activeId = idOfSpreadsheet !== undefined ? idOfSpreadsheet : spreadsheetId;
+    if (!googleToken || !activeId) {
+      setWorksheetsList([]);
+      return;
+    }
+    try {
+      const sheets = await fetchSpreadsheetWorksheets(googleToken, activeId);
+      setWorksheetsList(sheets);
+    } catch (err) {
+      console.error('Error loading worksheets GIDs:', err);
+    }
+  };
+
+  const getPartnerWorksheetTitle = (prefix: string, rawName: string): string => {
+    const clean = rawName.replace(/[*?:/\\\[\]]/g, '').trim();
+    return `${prefix} - ${clean}`.slice(0, 30);
+  };
+
+  const getWorksheetUrl = (tabTitle: string): string => {
+    if (!spreadsheetId) return '';
+    const cleanProposed = tabTitle.trim().toLowerCase();
+    const matched = worksheetsList.find(w => w.title.trim().toLowerCase() === cleanProposed);
+    if (matched) {
+      return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${matched.sheetId}`;
+    }
+    return `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
+  };
+
+  useEffect(() => {
+    if (googleToken && spreadsheetId) {
+      loadWorksheetsGids();
+    } else {
+      setWorksheetsList([]);
+    }
+  }, [googleToken, spreadsheetId]);
 
   // Auto-Sync States
   const [isAutoSyncing, setIsAutoSyncing] = useState(false);
@@ -527,6 +566,7 @@ export default function App() {
           factoryTransactions
         );
         setAutoSyncStatus('success');
+        loadWorksheetsGids(spreadsheetId);
       } catch (err: any) {
         console.error('Auto Sync Engine Failed:', err);
         setAutoSyncStatus('error');
@@ -607,6 +647,7 @@ export default function App() {
       localStorage.setItem('google_sheets_spreadsheet_id', newSheetId);
       showNotification('تم إنشاء جدول Google Sheets جديد بنجاح وتهيئته بالصفحات اللازمة!', 'success');
       await loadUserSpreadsheets(googleToken);
+      await loadWorksheetsGids(newSheetId);
     } catch (err: any) {
       showNotification('فشل إنشاء جدول جديد: ' + (err.message || err), 'error');
     } finally {
@@ -641,6 +682,7 @@ export default function App() {
             factoryTransactions
           );
           showNotification('تم تصدير وتحديث كافة البيانات والحسابات الفردية للشركاء في Google Sheets بنجاح فائق!', 'success');
+          await loadWorksheetsGids(spreadsheetId);
         } catch (err: any) {
           showNotification('فشل تصدير البيانات سحابياً: ' + (err.message || err), 'error');
         } finally {
@@ -677,6 +719,7 @@ export default function App() {
           if (imported.factorySales) setFactorySales(imported.factorySales);
           if (imported.factoryTransactions) setFactoryTransactions(imported.factoryTransactions);
           showNotification('تم استيراد ومزامنة كافة الجداول وقواعد البيانات مع Google Sheets بنجاح!', 'success');
+          await loadWorksheetsGids(spreadsheetId);
         } catch (err: any) {
           showNotification('فشل استيراد البيانات سحابياً: ' + (err.message || err), 'error');
         } finally {
@@ -4760,8 +4803,8 @@ export default function App() {
                     );
                   })()
                 ) : (
-                  <div className="bg-white p-12 text-center text-slate-405 rounded-2xl border border-slate-200 shadow-xs">
-                    <Lock className="w-16 h-16 text-slate-205 mx-auto mb-3 animate-pulse" />
+                  <div className="bg-white p-12 text-center text-slate-400 rounded-2xl border border-slate-200 shadow-xs">
+                    <Lock className="w-16 h-16 text-slate-200 mx-auto mb-3 animate-pulse" />
                     <span className="block text-sm font-extrabold">الرجاء اختيار أحد المصانع من اللوحة أعلاه لعرض وتفعيل خزنتها ودفاتر حركاتها الخاصة</span>
                   </div>
                 )}
@@ -4773,7 +4816,7 @@ export default function App() {
         )}
 
         {/* ======================================= */}
-        {/* TAB 4: ADVASTER RECOVERY & EXCEL SYNC INFO */}
+        {/* TAB 4: ADVANCED RECOVERY & EXCEL SYNC INFO */}
         {/* ======================================= */}
         {activeTab === 'sync' && (
           <div className="max-w-5xl mx-auto space-y-8 animate-fade-in pb-12">
@@ -4797,7 +4840,7 @@ export default function App() {
                   <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-4">
                     <div className="flex items-center gap-2">
                       <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center border border-amber-500/20">
-                        <Cloud className="w-5 h-5 text-amber-615" />
+                        <Cloud className="w-5 h-5 text-amber-600" />
                       </div>
                       <div>
                         <h3 className="font-extrabold text-sm text-slate-950">بيانات جوجل والمزامنة السحابية</h3>
@@ -4969,13 +5012,6 @@ export default function App() {
                                     نسخ 📋
                                   </button>
                                 </div>
-                              </li>
-
-                              <li className="space-y-1">
-                                <b>إصلاح حظر النوافذ المنبثقة:</b>
-                                <p className="text-[10px] text-slate-500 font-normal mr-4 leading-relaxed">
-                                  إذا قمت بالنقر على زر تسجيل الدخول ولم تفتح نافذة جوجل، يرجى تأكيد السماح بالنوافذ المنبثقة <b>(Allow Popups)</b> من شريط عنوان المتصفح بالأعلى في الركن الأيسر أو الأيمن، ثم أعد الضغط للربط.
-                                </p>
                               </li>
                             </ol>
                             
@@ -5267,7 +5303,7 @@ export default function App() {
                               </button>
                               {spreadsheetId ? (
                                 <a
-                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  href={getWorksheetUrl(getPartnerWorksheetTitle('مورد', sName as string))}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"
@@ -5311,7 +5347,7 @@ export default function App() {
                               </button>
                               {spreadsheetId ? (
                                 <a
-                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  href={getWorksheetUrl(getPartnerWorksheetTitle('تاجر', mName as string))}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"
@@ -5364,7 +5400,7 @@ export default function App() {
                               </button>
                               {spreadsheetId ? (
                                 <a
-                                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}`}
+                                  href={getWorksheetUrl(getPartnerWorksheetTitle('مصنع', fName as string))}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="p-1 px-2.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-100/40 rounded-lg text-[9px] font-black flex items-center gap-1 cursor-pointer transition-all"

@@ -857,3 +857,29 @@ export const pullFromGoogleSheets = async (
     factoryTransactions: parsedFactoryTransactions
   };
 };
+
+/**
+ * Fetch the worksheets properties (titles and sheetIds/gids) for the spreadsheet
+ */
+export const fetchSpreadsheetWorksheets = async (
+  token: string,
+  spreadsheetId: string
+): Promise<Array<{ title: string; sheetId: number }>> => {
+  try {
+    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets(properties(title,sheetId))`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) {
+      throw new Error('Failed to fetch spreadsheet worksheets.');
+    }
+    const data = await res.json();
+    return (data.sheets || []).map((s: any) => ({
+      title: s.properties.title as string,
+      sheetId: s.properties.sheetId as number
+    }));
+  } catch (err) {
+    console.error('fetchSpreadsheetWorksheets error:', err);
+    return [];
+  }
+};
+
