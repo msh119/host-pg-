@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
+import { getAuth, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
 import { PurchaseItem, SupplierItem, MerchantItem, SaleItem, FactorySaleItem, FactoryTransactionItem } from './types';
 
@@ -12,9 +12,20 @@ const provider = new GoogleAuthProvider();
 provider.addScope('https://www.googleapis.com/auth/spreadsheets');
 provider.addScope('https://www.googleapis.com/auth/drive.file');
 
-// In-memory token caching (Crucial: do NOT store tokens in localStorage)
-let cachedAccessToken: string | null = null;
+// In-session token caching (Crucial: survivable across redirects/refreshes, but deleted once tab closes)
+let cachedAccessToken: string | null = typeof window !== 'undefined' ? sessionStorage.getItem('google_access_token_mas_2026') : null;
 let isSigningIn = false;
+
+const updateCachedToken = (token: string | null) => {
+  cachedAccessToken = token;
+  if (typeof window !== 'undefined') {
+    if (token) {
+      sessionStorage.setItem('google_access_token_mas_2026', token);
+    } else {
+      sessionStorage.removeItem('google_access_token_mas_2026');
+    }
+  }
+};
 
 /**
  * Initialize Auth State Listener.
@@ -33,7 +44,7 @@ export const initAuth = (
         onAuthFailure();
       }
     } else {
-      cachedAccessToken = null;
+      updateCachedToken(null);
       onAuthFailure();
     }
   });
@@ -50,8 +61,8 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     if (!credential?.accessToken) {
       throw new Error('Failed to get access token from Google.');
     }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    updateCachedToken(credential.accessToken);
+    return { user: result.user, accessToken: credential.accessToken };
   } catch (error: any) {
     console.error('Google Auth Sign-In Error:', error);
     throw error;
@@ -61,11 +72,45 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
 };
 
 /**
+ * Perform Sign In with Google via Redirect (Very robust on Safari/Mobile/Brave)
+ */
+export const googleSignInRedirect = async (): Promise<void> => {
+  try {
+    isSigningIn = true;
+    await signInWithRedirect(auth, provider);
+  } catch (error: any) {
+    console.error('Google Auth Sign-In Redirect Error:', error);
+    isSigningIn = false;
+    throw error;
+  }
+};
+
+/**
+ * Check for Redirect Result on page mount to process redirect logins
+ */
+export const checkRedirectResult = async (): Promise<{ user: User; accessToken: string } | null> => {
+  try {
+    const result = await getRedirectResult(auth);
+    if (result) {
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        updateCachedToken(credential.accessToken);
+        return { user: result.user, accessToken: credential.accessToken };
+      }
+    }
+  } catch (error: any) {
+    console.error('getRedirectResult error:', error);
+    throw error;
+  }
+  return null;
+};
+
+/**
  * Perform Sign Out and clear cached tokens
  */
 export const logoutGoogle = async () => {
   await auth.signOut();
-  cachedAccessToken = null;
+  updateCachedToken(null);
 };
 
 /**
